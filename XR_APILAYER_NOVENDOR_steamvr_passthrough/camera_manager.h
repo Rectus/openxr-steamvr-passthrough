@@ -51,12 +51,13 @@ public:
 	virtual EStereoFrameLayout GetFrameLayout() const = 0;
 	virtual bool IsUsingFisheyeModel() const = 0;
 	virtual XrMatrix4x4f GetLeftToRightCameraTransform() const = 0;
+	virtual float GetCameraIPD() const = 0;
+	virtual XrMatrix4x4f GetCameraViewToHMDTransform(const ERenderEye cameraEye) const = 0;
 	virtual void UpdateStaticCameraParameters() = 0;
 	virtual float GetGPUFrameRetrievalPerfTime() { return -1.0f; }
 	virtual float GetCPUFrameRetrievalPerfTime() { return -1.0f; }
-	virtual FramePtr<CameraGPUFrame> AcquireCameraGPUFrame() = 0;
-	virtual void ReleaseCameraGPUFrame(std::shared_ptr<CameraGPUFrame> frame) = 0;
-	virtual FramePtr<CameraCPUFrame> AcquireCameraCPUFrame() = 0;
+	virtual FramePtr<CameraFrame> AcquireCameraFrame() = 0;
+	virtual void ReleaseCameraFrame(std::shared_ptr<CameraFrame> frame) = 0;
 
 	const void DumpCameraFrameTexture(const std::shared_ptr<std::vector<uint8_t>> frameBuffer, const uint32_t width, const uint32_t height, const std::string cameraProvider)
 	{
@@ -106,17 +107,17 @@ public:
 	EStereoFrameLayout GetFrameLayout() const;
 	bool IsUsingFisheyeModel() const;
 	XrMatrix4x4f GetLeftToRightCameraTransform() const;
+	float GetCameraIPD() const;
+	XrMatrix4x4f GetCameraViewToHMDTransform(const ERenderEye cameraEye) const;
 	void UpdateStaticCameraParameters();
 	float GetGPUFrameRetrievalPerfTime() { return m_gpuFrameTimer.GetAverageTimeMS(); }
 	float GetCPUFrameRetrievalPerfTime() { return m_cpuFrameTimer.GetAverageTimeMS(); }
-	FramePtr<CameraGPUFrame> AcquireCameraGPUFrame();
-	void ReleaseCameraGPUFrame(std::shared_ptr<CameraGPUFrame> frame);
-	FramePtr<CameraCPUFrame> AcquireCameraCPUFrame();
+	FramePtr<CameraFrame> AcquireCameraFrame();
+	void ReleaseCameraFrame(std::shared_ptr<CameraFrame> frame);
 
 private:
 	void ServeFrames();
 	void ServeBlockQueueFrames();
-	void CopyCPUFrameToGPU(std::shared_ptr<CameraCPUFrame> frame);
 	bool GetHMDPoseForTime(XrMatrix4x4f& headToTrackingPose, const uint64_t time);
 	void GetTrackedCameraEyePoses(XrMatrix4x4f& LeftPose, XrMatrix4x4f& RightPose, bool bForceOpenVRValue);
 	void UpdateRoomViewProjectionMatrix();
@@ -160,8 +161,7 @@ private:
 	bool m_bPoseAvailable = false;
 	std::atomic_bool m_bUseBlockQueue = false;
 
-	FrameQueue<CameraGPUFrame> m_gpuFrameQueue;
-	FrameQueue<CameraCPUFrame> m_cpuFrameQueue;
+	FrameQueue<CameraFrame> m_frameQueue;
 
 	int m_hmdDeviceId = -1;
 	vr::TrackedCameraHandle_t m_cameraHandle = INVALID_TRACKED_CAMERA_HANDLE;
@@ -205,16 +205,16 @@ public:
 	EStereoFrameLayout GetFrameLayout() const;
 	bool IsUsingFisheyeModel() const;
 	XrMatrix4x4f GetLeftToRightCameraTransform() const;
+	float GetCameraIPD() const;
+	XrMatrix4x4f GetCameraViewToHMDTransform(const ERenderEye cameraEye) const;
 	void UpdateStaticCameraParameters();
 	float GetGPUFrameRetrievalPerfTime() { return m_gpuFrameTimer.GetAverageTimeMS(); }
 	float GetCPUFrameRetrievalPerfTime() { return m_cpuFrameTimer.GetAverageTimeMS(); }
-	FramePtr<CameraGPUFrame> AcquireCameraGPUFrame();
-	void ReleaseCameraGPUFrame(std::shared_ptr<CameraGPUFrame> frame);
-	FramePtr<CameraCPUFrame> AcquireCameraCPUFrame();
+	FramePtr<CameraFrame> AcquireCameraFrame();
+	void ReleaseCameraFrame(std::shared_ptr<CameraFrame> frame);
 
 private:
 	void ServeFrames();
-	void CopyCPUFrameToGPU(std::shared_ptr<CameraCPUFrame> frame);
 
 	std::shared_ptr<ConfigManager> m_configManager;
 	std::shared_ptr<OpenVRManager> m_openVRManager;
@@ -245,8 +245,7 @@ private:
 	std::mutex m_serveMutex;
 	std::mutex m_serveMutexCPU;
 
-	FrameQueue<CameraGPUFrame> m_gpuFrameQueue;
-	FrameQueue<CameraCPUFrame> m_cpuFrameQueue;
+	FrameQueue<CameraFrame> m_frameQueue;
 
 	int m_hmdDeviceId = -1;
 	EStereoFrameLayout m_frameLayout;

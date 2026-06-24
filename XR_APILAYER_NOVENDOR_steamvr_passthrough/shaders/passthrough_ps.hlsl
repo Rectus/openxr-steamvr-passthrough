@@ -23,11 +23,11 @@ float4 main(VS_OUTPUT input) : SV_TARGET
 {
     float alpha = 1.0;
 	
-    if (g_doCutout)
-    {
-        clip(input.cameraBlendConfidence.x);
-        alpha = saturate(input.cameraBlendConfidence.x);
-    }
+    //if (g_doCutout)
+    //{
+    //    clip(input.cameraOcclusion.x);
+    //    alpha = saturate(input.cameraOcclusion.x);
+    //}
     
     if (g_bUseDepthCutoffRange)
     {
@@ -36,17 +36,14 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         clip(g_depthCutoffRange.y - depth);
     }
 
-	// Convert from homogenous clip space coordinates to 0-1.
-	float2 outUvs = (input.cameraReprojectedPos.xy / input.cameraReprojectedPos.w) * float2(0.5, 0.5) + float2(0.5, 0.5);
+	float2 outUvs = (input.cameraReprojectedUVs.xy / input.cameraReprojectedUVs.w);
 
     if (g_bClampCameraFrame)
     {
-        clip(input.cameraReprojectedPos.w);
+        clip(input.cameraReprojectedUVs.w);
         clip(outUvs);
         clip(1 - outUvs);
     }
-    
-    float2 correction = 0;
     
     if (g_bUseFisheyeCorrection)
     {
@@ -54,7 +51,7 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
         outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
         
-        correction = g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
+        float2 correction = g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
         outUvs += correction;
     }
     else
@@ -65,19 +62,24 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
         outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
     }
+    
+    outUvs.x += input.cameraSampleOffset;
       
-    float3 rgbColor = g_cameraFrameTexture.Sample(g_samplerState, outUvs).xyz;
+    float3 rgbColor = g_cameraFrameTexture.Sample(g_samplerState, outUvs).rgb;
     
     if (g_sharpness != 0.0)
     {
         float3 textureSize;
         g_cameraFrameTexture.GetDimensions(0, textureSize.x, textureSize.y, textureSize.z);
         rgbColor *= 1 + g_sharpness * 4;
-        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(-1, 0) / textureSize.xy).xyz * g_sharpness;
-        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(1, 0) / textureSize.xy).xyz * g_sharpness;
-        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, -1) / textureSize.xy).xyz * g_sharpness;
-        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, 1) / textureSize.xy).xyz * g_sharpness;
+        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(-1, 0) / textureSize.xy).rgb * g_sharpness;
+        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(1, 0) / textureSize.xy).rgb * g_sharpness;
+        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, -1) / textureSize.xy).rgb * g_sharpness;
+        rgbColor -= g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, 1) / textureSize.xy).rgb * g_sharpness;
     }
+    
+    //rgbColor += float3(max(0, input.cameraOcclusion.x), -min(0, input.cameraOcclusion.x), 0);
+
     
 	if (g_bDoColorAdjustment)
 	{
@@ -99,27 +101,31 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     }
     if (g_debugOverlay == 1) // Confidence
     {
-        if (input.projectionConfidence.x < 0.0)
+        if (input.projectionConfidence < 0.0)
         {
             rgbColor.r += 0.5;
         }
-        else if (input.projectionConfidence.x > 0.0)
+        else if (input.projectionConfidence > 0.0)
         {
-            rgbColor.g += input.projectionConfidence.x * 0.25;
+            rgbColor.g += input.projectionConfidence * 0.25;
         }
         else
         {
             rgbColor.b += 0.25;
         }
     }
-    else if (g_debugOverlay == 2) // Camera selection
+    else if (g_debugOverlay == 6) // Camera pixel offset
     {
-        if (!g_doCutout)
+        if(input.cameraSampleOffset != 0.0)
         {
-            rgbColor.g += 1.0;
+            rgbColor.g += max(input.cameraSampleOffset * 32.0, 0.0);
+            rgbColor.b += max(-input.cameraSampleOffset * 32.0, 0.0);
         }
     }
-    
+    else if (g_debugOverlay == 7) // Motion vectors
+    {
+        rgbColor.rg += input.motionVectors * 8.0;
+    }
     
     rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity * alpha : rgbColor;
 	

@@ -18,11 +18,11 @@ float4 main(VS_OUTPUT input) : SV_TARGET
 {
     float alpha = 1.0;
 	
-    if (g_doCutout)
-    {
-        alpha = saturate(input.cameraBlendConfidence.x);
-        clip(input.cameraBlendConfidence.x);
-    }
+    //if (g_doCutout)
+    //{
+    //    alpha = saturate(input.cameraBlendConfidence.x);
+    //    clip(input.cameraBlendConfidence.x);
+    //}
     
     if (g_bUseDepthCutoffRange)
     {
@@ -31,31 +31,34 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         clip(g_depthCutoffRange.y - depth);
     }
 
-	// Convert from homogenous clip space coordinates to 0-1.
-	float2 outUvs = (input.cameraReprojectedPos.xy / input.cameraReprojectedPos.w) * float2(0.5, 0.5) + float2(0.5, 0.5);
+	float2 outUvs = (input.cameraReprojectedUVs.xy / input.cameraReprojectedUVs.w);
 	
     if (g_bClampCameraFrame)
     {
-        clip(input.cameraReprojectedPos.w);
+        clip(input.cameraReprojectedUVs.w);
         clip(outUvs);
         clip(1 - outUvs);
     }
     
-	// Remap and clamp to frame UV bounds.
-	outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
-	outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
-
-    float2 correction = 0;
-    
-    if (g_bUseFisheyeCorrection)
+	if (g_bUseFisheyeCorrection)
     {
-        correction = g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
+        // Remap and clamp to frame UV bounds.
+        outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
+        outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
+        
+        float2 correction = g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
         outUvs += correction;
     }
     else
     {
         outUvs.y = 1 - outUvs.y;
+        
+        // Remap and clamp to frame UV bounds.
+        outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
+        outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
     }
+    
+    outUvs.x += input.cameraSampleOffset;
 	
     uint texW, texH;
     g_cameraFrameTexture.GetDimensions(texW, texH);
@@ -71,7 +74,7 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     
     float sharpness = g_sharpness + 0.5;
     
-    float3 sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs).xyz;
+    float3 sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs).rgb;
 
     minColor = sample;
     maxColor = sample;
@@ -79,22 +82,22 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     float dist = 1;
         
     rgbColor = sample * (1 + sharpness * 4);
-    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(-dist, 0) / cameraFrameRes).xyz;
+    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(-dist, 0) / cameraFrameRes).rgb;
     rgbColor -= sample * sharpness;
     minColor = min(minColor, sample);
     maxColor = max(maxColor, sample);
         
-    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(dist, 0) / cameraFrameRes).xyz;
+    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(dist, 0) / cameraFrameRes).rgb;
     rgbColor -= sample * sharpness;
     minColor = min(minColor, sample);
     maxColor = max(maxColor, sample);
         
-    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, -dist) / cameraFrameRes).xyz;
+    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, -dist) / cameraFrameRes).rgb;
     rgbColor -= sample * sharpness;
     minColor = min(minColor, sample);
     maxColor = max(maxColor, sample);
         
-    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, dist) / cameraFrameRes).xyz;
+    sample = g_cameraFrameTexture.Sample(g_samplerState, outUvs + float2(0, dist) / cameraFrameRes).rgb;
     rgbColor -= sample * sharpness;
     minColor = min(minColor, sample);
     maxColor = max(maxColor, sample);
@@ -109,43 +112,42 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     float2 prevTexCoords = prevScreenUvs * outputFrameRes;
     uint2 prevPixel = floor(prevTexCoords);
     
-    float4 filtered;
+    float4 historyColor;
     
     [branch]
     if (g_temporalFilteringSampling == 0)
     {
-        filtered = g_prevCameraHistory.Load(uint3(prevPixel, 0));
+        historyColor = g_prevCameraHistory.Load(uint3(prevPixel, 0));
     }
     else if (g_temporalFilteringSampling == 1)
     {
-        filtered = g_prevCameraHistory.SampleLevel(g_samplerState, prevScreenUvs, 0);
+        historyColor = g_prevCameraHistory.SampleLevel(g_samplerState, prevScreenUvs, 0);
     }
     else if (g_temporalFilteringSampling == 2)
     {
-        filtered = bicubic_b_spline_4tap(g_prevCameraHistory, g_samplerState, prevScreenUvs, outputFrameRes);
+        historyColor = bicubic_b_spline_4tap(g_prevCameraHistory, g_samplerState, prevScreenUvs, outputFrameRes);
     }
     else if (g_temporalFilteringSampling == 3)
     {
-        filtered = catmull_rom_9tap(g_prevCameraHistory, g_samplerState, prevScreenUvs, outputFrameRes);
+        historyColor = catmull_rom_9tap(g_prevCameraHistory, g_samplerState, prevScreenUvs, outputFrameRes);
     }
     else
     {
-        filtered = lanczos2(g_prevCameraHistory, prevScreenUvs, outputFrameRes);
+        historyColor = lanczos2(g_prevCameraHistory, prevScreenUvs, outputFrameRes);
     }
-    
-    //filtered.a = g_prevCameraHistory.Load(uint3(prevPixel, 0)).a;
     
     
     // Clip history color to AABB of neighborhood color values + some configurable leeway.
     
-    float3 filteredClipped = min(maxColor * (1.0 + g_temporalFilteringColorRangeCutoff), max(filtered.xyz, minColor * (1.0 - g_temporalFilteringColorRangeCutoff)));
+    float3 historyColorClipped = min(maxColor * (1.0 + g_temporalFilteringColorRangeCutoff), max(historyColor.rgb, minColor * (1.0 - g_temporalFilteringColorRangeCutoff)));
     
-    // Flicker reduction attempt based on: Callum Glover - Temporal Anti Aliasing Implementation and Extensions
-    // https://static1.squarespace.com/static/5a3beb72692ebe77330b5118/t/5c9d4f5be2c483f0c4108eca/1553813352302/report.pdf
+    // Flicker reduction attempt based on: 
+    // C Glover - Temporal Anti Aliasing Implementation and Extensions
+    // B Karis - High Quality Temporal Supersampling, SIGGRAPH 2014
+
+    float isClipped = any(historyColor.rgb - historyColorClipped) ? 1 : 0;
     
-    float isClipped = any(filtered.xyz - filteredClipped) ? 1 : 0;
-    
-    filtered.xyz = isClipped != 0 ? lerp(filtered.xyz, filteredClipped, filtered.a) : filtered.xyz;
+    historyColor.rgb = isClipped != 0 ? lerp(historyColor.rgb, historyColorClipped, historyColor.a) : historyColor.rgb;
     
     float2 camTexCoords = outUvs * cameraFrameRes;
     uint2 camPixel = floor(camTexCoords);
@@ -153,16 +155,15 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     // How far the current pixel is to the sampled one
     float confidenceInv = abs(camTexCoords.x - camPixel.x - 0.5) + abs(camTexCoords.y - camPixel.y - 0.5);
     
-    float prevConfidenceInv = clamp((abs(prevTexCoords.x - prevPixel.x - 0.5) + abs(prevTexCoords.y - prevPixel.y - 0.5)),
-0.05, 1);  
+    float prevConfidenceInv = clamp((abs(prevTexCoords.x - prevPixel.x - 0.5) + abs(prevTexCoords.y - prevPixel.y - 0.5)), 0.05, 1);  
     
     float confidence = confidenceInv + (1 - prevConfidenceInv);
 
-    float finalFactor = clamp(confidence, 0, g_temporalFilteringFactor);
+    float finalCameraBlendFactor = clamp(confidence, 0, g_temporalFilteringFactor);
     
-    rgbColor = lerp(rgbColor, filtered.xyz, finalFactor);
+    rgbColor = lerp(rgbColor, historyColor.rgb, finalCameraBlendFactor);
     
-    float clipHistory = (filtered.a == 0) ? isClipped : lerp(isClipped, filtered.a, finalFactor);
+    float clipHistory = (historyColor.a == 0) ? isClipped : lerp(isClipped, historyColor.a, finalCameraBlendFactor);
     
     if(g_bIsFirstRenderOfCameraFrame)
     {
@@ -189,33 +190,35 @@ float4 main(VS_OUTPUT input) : SV_TARGET
     }
     if (g_debugOverlay == 1) // Confidence
     {
-        if (input.projectionConfidence.x < 0.0)
+        if (input.projectionConfidence < 0.0)
         {
             rgbColor.r += 0.5;
         }
-        else if (input.projectionConfidence.x > 0.0)
+        else if (input.projectionConfidence > 0.0)
         {
-            rgbColor.g += input.projectionConfidence.x * 0.25;
+            rgbColor.g += input.projectionConfidence * 0.25;
         }
         else
         {
             rgbColor.b += 0.25;
         }
     }
-    else if (g_debugOverlay == 2) // Camera selection
-    {
-        if (!g_doCutout)
-        {
-            rgbColor.g += 1.0;
-        }
-    }
     else if (g_debugOverlay == 3) // Temporal blend
     {
-        rgbColor.g += finalFactor;
+        rgbColor.g += finalCameraBlendFactor;
     }
     else if (g_debugOverlay == 4) // Temporal clipping
     {
         rgbColor.b += clipHistory;
+    }
+    else if (g_debugOverlay == 6) // Camera pixel offset
+    {
+        rgbColor.g += max(input.cameraSampleOffset * 32.0, 0.0);
+        rgbColor.b += max(-input.cameraSampleOffset * 32.0, 0.0);
+    }
+    else if (g_debugOverlay == 7) // Motion vectors
+    {
+        rgbColor.rg += input.motionVectors * 8.0;
     }
     
     rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity * alpha : rgbColor;

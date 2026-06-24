@@ -18,21 +18,6 @@ struct alignas(16) ConversionPushConstants
 
 
 
-static void SetVulkanDebugName(const VkDevice device, const void* object, const VkObjectType type, const char* name)
-{
-	if (!vkSetDebugUtilsObjectNameEXT)
-	{
-		return;
-	}
-	VkDebugUtilsObjectNameInfoEXT nameInfo{ VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT };
-	nameInfo.objectType = type;
-	nameInfo.objectHandle = reinterpret_cast<uint64_t>(object);
-	nameInfo.pObjectName = name;
-
-	vkSetDebugUtilsObjectNameEXT(device, &nameInfo);
-}
-
-
 void AsyncFrameDecoder::Deinit()
 {
 	if (!m_device || !m_queue)
@@ -260,9 +245,14 @@ bool AsyncFrameDecoder::CreatePipeline()
 	return true;
 }
 
+void AsyncFrameDecoder::QueueCopyUVDistortionParamters(UVDistortionParameters* distParams, VulkanTexture* distTexture)
+{
+	m_tempDistortionTexture = distTexture;
+	m_tempDisortionParams = distParams;
+}
 
 
-bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame> inFrame, VulkanTexture& rawTexture, VulkanTexture& sharedTexture)
+bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraFrame> frame, VulkanTexture& rawTexture, VulkanTexture& decodedTexture, VulkanTexture& sharedTexture)
 {
 	if (!m_bIsInitialized) { return false; }
 
@@ -270,12 +260,12 @@ bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame>
 
 	bool bDoColorAdjustment = m_configManager->CheckEnableAsyncColorAdjustment() && (fabsf(mainConf.Brightness) > 0.01f || fabsf(mainConf.Contrast - 1.0f) > 0.01f || fabsf(mainConf.Saturation - 1.0f) > 0.01f || fabsf(mainConf.GammaCorrection - 1.0f) > 0.01f);
 
-	if (inFrame->RawFrameFormat != m_specConstants.frameFormat ||
+	if (frame->RawCPUFrameFormat != m_specConstants.frameFormat ||
 		bDoColorAdjustment != (m_specConstants.bDoColorAdjustment != 0))
 	{
-		m_specConstants.frameFormat = inFrame->RawFrameFormat;
+		m_specConstants.frameFormat = frame->RawCPUFrameFormat;
 		m_specConstants.bDoColorAdjustment = bDoColorAdjustment;
-		m_specConstants.bInputIsSRGB = inFrame->RawFrameFormat == FrameFormat_RGBX32 || inFrame->RawFrameFormat == FrameFormat_RGB24;
+		m_specConstants.bInputIsSRGB = frame->RawCPUFrameFormat == FrameFormat_RGBX32 || frame->RawCPUFrameFormat == FrameFormat_RGB24;
 		m_specConstants.bOutputIsSRGB = true;
 
 		if (!CreatePipeline())
@@ -291,16 +281,44 @@ bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame>
 	beginInfo.flags = 0;
 
 	vkBeginCommandBuffer(m_commandBuffer, &beginInfo);
+	BeginVulkanDebugRegion(m_commandBuffer, "Copy and Decode Camera Frame", 0.3f, 0.3f, 0.9f, 1.0f);
+
+	if (m_tempDistortionTexture != nullptr && m_tempDisortionParams != nullptr && m_tempDistortionTexture->bIsValid)
+	{
+		std::unique_lock writeLock(m_tempDisortionParams->ReadWriteMutex);
+
+		if (m_tempDistortionTexture->StagingBuffer == VK_NULL_HANDLE)
+		{
+			CopyHostImageToGPU(m_device, *m_tempDistortionTexture, m_tempDisortionParams->UVDistortionMap->data());
+		}
+		else
+		{
+			memcpy(m_tempDistortionTexture->MappedMemory, m_tempDisortionParams->UVDistortionMap->data(), m_tempDisortionParams->UVDistortionMap->size() * sizeof(int16_t));
+			AddVulkanDebugMarker(m_commandBuffer, "Copy distortion to GPU");
+			CopyTextureToGPU(m_commandBuffer, *m_tempDistortionTexture, VK_IMAGE_LAYOUT_GENERAL, TextureAccess_Read | TextureAccess_External);
+		}
+
+		std::vector<VkImageMemoryBarrier2> barriers;
+		AddBarrierQueueFamilyTransfer_ComputeToExternal(barriers, TextureAccess_Read, *m_tempDistortionTexture);
+		TransitionImageMemoryBarriers(m_commandBuffer, barriers);
+
+
+		m_tempDisortionParams->GPUDistortionMap = m_tempDistortionTexture->nativeTexture;
+
+		m_tempDistortionTexture = nullptr;
+		m_tempDisortionParams = nullptr;
+	}
 
 
 	if (rawTexture.StagingBuffer == VK_NULL_HANDLE)
 	{
-		CopyHostImageToGPU(m_device, rawTexture, *inFrame->FrameBuffer.get());
+		CopyHostImageToGPU(m_device, rawTexture, frame->CPUFrameBuffer.get()->data());
 	}
 	else
 	{
-		memcpy(rawTexture.MappedMemory, inFrame->FrameBuffer->data(), inFrame->FrameBuffer->size());
-		CopyTextureToGPU(m_commandBuffer, rawTexture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		memcpy(rawTexture.MappedMemory, frame->CPUFrameBuffer->data(), frame->CPUFrameBuffer->size());
+		AddVulkanDebugMarker(m_commandBuffer, "Copy raw frame to GPU");
+		CopyTextureToGPU(m_commandBuffer, rawTexture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, TextureAccess_Read);
 	}
 
 
@@ -309,10 +327,10 @@ bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame>
 	rawFrameInfo.imageView = rawTexture.View;
 	rawFrameInfo.sampler = VK_NULL_HANDLE;
 
-	VkDescriptorImageInfo sharedFrameInfo{};
-	sharedFrameInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-	sharedFrameInfo.imageView = sharedTexture.View;
-	sharedFrameInfo.sampler = VK_NULL_HANDLE;
+	VkDescriptorImageInfo decodedFrameInfo{};
+	decodedFrameInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+	decodedFrameInfo.imageView = decodedTexture.View;
+	decodedFrameInfo.sampler = VK_NULL_HANDLE;
 
 	std::vector<VkWriteDescriptorSet> descriptorWrite;
 
@@ -329,7 +347,7 @@ bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame>
 	desc.dstArrayElement = 0;
 	desc.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 	desc.descriptorCount = 1;
-	desc.pImageInfo = &sharedFrameInfo;
+	desc.pImageInfo = &decodedFrameInfo;
 	descriptorWrite.push_back(desc);
 
 
@@ -343,38 +361,73 @@ bool AsyncFrameDecoder::CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame>
 	constants.saturation = mainConf.Saturation;
 	constants.gammaCorrection = 1.0f / mainConf.GammaCorrection;
 
-	if (sharedTexture.Layout != VK_IMAGE_LAYOUT_GENERAL)
-	{
-		TransitionImage(m_commandBuffer, sharedTexture.Image, sharedTexture.Layout, VK_IMAGE_LAYOUT_GENERAL);
-		sharedTexture.Layout = VK_IMAGE_LAYOUT_GENERAL;
-	}
+
+	TransitionSingleImageMemoryBarrierCompute(m_commandBuffer, decodedTexture, VK_IMAGE_LAYOUT_GENERAL, TextureAccess_Write);
 
 	int groupCountX;
 	int groupCountY;
 
-	if (inFrame->RawFrameFormat == FrameFormat_YUYV16)
+	if (frame->RawCPUFrameFormat == FrameFormat_YUYV16)
 	{
 		groupCountX = DivRoundUp(rawTexture.Extent.width, 32);
 		groupCountY = DivRoundUp(rawTexture.Extent.height, 32);
 	}
 	else
 	{
-		groupCountX = DivRoundUp(sharedTexture.Extent.width, 32);
-		groupCountY = DivRoundUp(sharedTexture.Extent.height, 32);
+		groupCountX = DivRoundUp(decodedTexture.Extent.width, 32);
+		groupCountY = DivRoundUp(decodedTexture.Extent.height, 32);
 	}
 
 	vkCmdPushConstants(m_commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ConversionPushConstants), &constants);
 
+	AddVulkanDebugMarker(m_commandBuffer, "Decode frame");
 	vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeline);
 	vkCmdDispatch(m_commandBuffer, groupCountX, groupCountY, 1);
 
+	{
+		std::vector<VkImageMemoryBarrier2> barriers;
+
+		AddBarrierQueueFamilyTransfer_ExternalToCompute(barriers, m_queueFamilyIndex, TextureAccess_Write, sharedTexture);
+		AddImageMemoryBarrierCompute(barriers, sharedTexture, VK_IMAGE_LAYOUT_GENERAL, TextureAccess_Write);
+
+		AddImageMemoryBarrierCompute(barriers, decodedTexture, VK_IMAGE_LAYOUT_GENERAL, TextureAccess_Read);
+
+		TransitionImageMemoryBarriers(m_commandBuffer, barriers);
+	}
+
+	{
+		VkImageCopy copy = {};
+		copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		copy.srcSubresource.baseArrayLayer = 0;
+		copy.srcSubresource.layerCount = 1;
+		copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		copy.dstSubresource.baseArrayLayer = 0;
+		copy.dstSubresource.layerCount = 1;
+		copy.extent.width = decodedTexture.Extent.width;
+		copy.extent.height = decodedTexture.Extent.height;
+		copy.extent.depth = 1;
+
+		AddVulkanDebugMarker(m_commandBuffer, "Copy decoded to shared");
+		vkCmdCopyImage(m_commandBuffer, decodedTexture.Image, decodedTexture.Layout, sharedTexture.Image, sharedTexture.Layout, 1, &copy);
+	}
+
+
+	{
+		std::vector<VkImageMemoryBarrier2> barriers;
+
+		AddImageMemoryBarrierCompute(barriers, sharedTexture, VK_IMAGE_LAYOUT_GENERAL, TextureAccess_Read | TextureAccess_External);
+
+		AddBarrierQueueFamilyTransfer_ComputeToExternal(barriers, TextureAccess_Read, sharedTexture);
+
+		TransitionImageMemoryBarriers(m_commandBuffer, barriers);
+	}
+
+	EndVulkanDebugRegion(m_commandBuffer);
 
 	// Add a RenderDoc frame end marker to allow captures from the UI.
 	if (m_bRenderDocEnabled && m_configManager->GetConfig_Main().InsertFrameDecoderRenderDocMarkers)
 	{
-		VkDebugUtilsLabelEXT label{ VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
-		label.pLabelName = "vr-marker,frame_end,type,application";
-		vkCmdInsertDebugUtilsLabelEXT(m_commandBuffer, &label);
+		AddVulkanDebugMarker(m_commandBuffer, "vr-marker,frame_end,type,application");
 	}
 
 	vkEndCommandBuffer(m_commandBuffer);

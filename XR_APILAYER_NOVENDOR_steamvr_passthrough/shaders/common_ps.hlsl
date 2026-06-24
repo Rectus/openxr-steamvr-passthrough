@@ -24,6 +24,7 @@ cbuffer psViewConstantBuffer : REGISTER_PSVIEW
     
     float4 g_uvBounds;
     float4 g_crossUVBounds;
+    float4 g_depthUVBounds;
     float4 g_uvPrepassBounds;
     uint g_arrayIndex;
     int g_cameraViewIndex;
@@ -50,12 +51,8 @@ cbuffer psPassConstantBuffer : REGISTER_PSPASS
     int g_temporalFilteringSampling;
     float g_temporalFilteringFactor;
     float g_temporalFilteringColorRangeCutoff;
-    float g_cutoutCombineFactor;
-    float g_depthTemporalFilterFactor;
-	float g_depthTemporalFilterDistance;
-    float g_depthContourStrength;
-	float g_depthContourTreshold;
-	int g_depthContourFilterWidth;
+    float g_cameraCombineFactor;
+    float g_cameraCombineExponent;
     uint g_debugOverlay;
     bool g_bDoColorAdjustment;
     bool g_bDebugDepth;

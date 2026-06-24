@@ -10,12 +10,13 @@
 #include "openvr_manager.h"
 #include "menu_handler.h"
 #include "menu_ipc_client.h"
+#include "hmd_render_params.h"
 
 
 class PassthroughSystem
 {
 public:
-	PassthroughSystem(HMODULE dllModule, std::shared_ptr<ConfigManager> configManager, bool bIsInitialConfig);
+	PassthroughSystem(HMODULE dllModule, std::shared_ptr<ConfigManager> configManager, std::shared_ptr<HMDRenderParams> hmdRenderParams, bool bIsInitialConfig);
 	~PassthroughSystem();
 
 	void SetExtensions(ExtensionData& data);
@@ -38,7 +39,7 @@ public:
 private:
 	bool RenderPassthrough2D(const XrFrameEndInfo* frameEndInfo, const uint32_t layerNum, FrameRenderParameters& renderParams, Config_Main& mainConf);
 	bool RenderPassthroughWithDepth(const XrFrameEndInfo* frameEndInfo, const uint32_t layerNum, FrameRenderParameters& renderParams, Config_Main& mainConf);
-	void CalculateFrameProjection(std::shared_ptr<CameraGPUFrame> cameraFrame, std::shared_ptr<DepthFrame> depthFrame, const XrCompositionLayerProjection& layer, FrameRenderParameters& renderParams);
+	void CalculateFrameProjection(std::shared_ptr<CameraFrame> cameraFrame, std::shared_ptr<DepthFrame> depthFrame, const XrCompositionLayerProjection& layer, FrameRenderParameters& renderParams);
 	void CalculateHMDProjectionForEye(const ERenderEye eye, const XrCompositionLayerProjection& layer, FrameRenderParameters& renderParams);
 	XrMatrix4x4f GetHMDWorldToViewMatrix(const ERenderEye eye, const XrCompositionLayerProjection& layer, const XrReferenceSpaceCreateInfo& refSpaceInfo);
 	void UpdateRenderModels(const uint64_t cameraFrameTimestamp);
@@ -55,6 +56,7 @@ private:
 	std::shared_ptr<OpenVRManager> m_openVRManager;
 	std::shared_ptr<DepthReconstruction> m_depthReconstruction;
 	std::shared_ptr<DepthReconstruction> m_augmentedDepthReconstruction;
+	std::shared_ptr<HMDRenderParams> m_hmdRenderParams;
 
 	PerfTimer m_frameToRenderTime{ 20 };
 	PerfTimer m_frameToPhotonTime{ 20 };
@@ -74,19 +76,19 @@ private:
 	ERenderAPI m_renderAPI = RenderAPI_Direct3D11;
 	ERenderAPI m_appRenderAPI = RenderAPI_Direct3D11;
 
-	std::deque<std::shared_ptr<CameraGPUFrame>> m_heldCameraFrames;
+	std::deque<std::shared_ptr<CameraFrame>> m_heldCameraFrames;
 	std::deque<std::shared_ptr<DepthFrame>> m_heldDepthFrames;
 	std::shared_ptr<std::vector<RenderModel>> m_renderModels;
 	UVDistortionParameters m_dummyDistParams{};
 
-	ProjectedView m_currentCameraFrame_HMDEyeLeft{};
-	ProjectedView m_currentCameraFrame_HMDEyeRight{};
-	ProjectedView m_currentCameraFrame_CameraLeft{};
-	ProjectedView m_currentCameraFrame_CameraRight{};
-	ProjectedView m_lastCameraFrame_HMDEyeLeft{};
-	ProjectedView m_lastCameraFrame_HMDEyeRight{};
-	ProjectedView m_lastHMDFrame_HMDEyeLeft{};
-	ProjectedView m_lastHMDFrame_HMDEyeRight{};
+	ProjectedViewNDC m_currentCameraFrame_HMDEyeLeft{};
+	ProjectedViewNDC m_currentCameraFrame_HMDEyeRight{};
+	ProjectedViewUVNorm m_currentCameraFrame_CameraLeft{};
+	ProjectedViewUVNorm m_currentCameraFrame_CameraRight{};
+	ProjectedViewNDC m_lastCameraFrame_HMDEyeLeft{};
+	ProjectedViewNDC m_lastCameraFrame_HMDEyeRight{};
+	ProjectedViewNDC m_lastHMDFrame_HMDEyeLeft{};
+	ProjectedViewNDC m_lastHMDFrame_HMDEyeRight{};
 
 	uint32_t m_lastFrameSequence = 0;
 };

@@ -16,11 +16,12 @@
 #define min(a,b) (((a) < (b)) ? (a) : (b))
 #endif
 
+// Z-Y-X order angles for correct yaw pitch roll
 struct EulerAngles
 {
-    double X;
-    double Y;
-    double Z;
+    double X; // Yaw
+    double Y; // Pitch
+    double Z; // Roll
 };
 
 inline int DivRoundUp(int num, int den)
@@ -101,6 +102,34 @@ inline cv::Mat EulerToCVMatRotation(const EulerAngles angles)
     cv::Mat Z = (cv::Mat_<double>(3, 3) << cos(rz), -sin(rz), 0, sin(rz), cos(rz), 0, 0, 0, 1);
 
     return Z * Y * X;
+}
+
+inline XrMatrix4x4f EulerToXRMatRotation(const EulerAngles angles)
+{
+    float rx = DegToRad((float)angles.X);
+    float ry = DegToRad((float)angles.Y);
+    float rz = DegToRad((float)angles.Z);
+    // TODO use consistent negation
+    XrMatrix4x4f X = 
+    { { 1, 0, 0, 0, 
+        0, cos(rx), sin(rx), 0, 
+        0, -sin(rx), cos(rx), 0, 
+        0, 0, 0, 1 } };
+    XrMatrix4x4f Y = 
+    { { cos(ry), 0, -sin(ry), 0, 
+        0, 1, 0, 0, 
+        sin(ry), 0, cos(ry), 0,
+        0, 0, 0, 1 } };
+    XrMatrix4x4f Z = 
+    { { cos(rz), sin(rz), 0, 0, 
+        -sin(rz), cos(rz), 0, 0, 
+        0, 0, 1, 0,
+        0, 0, 0, 1} };
+
+    XrMatrix4x4f ZY, ZYX;
+    XrMatrix4x4f_Multiply(&ZY, &Y, &Z);
+    XrMatrix4x4f_Multiply(&ZYX, &X, &ZY);
+    return ZYX;
 }
 
 inline XrMatrix4x4f ToXRMatrix4x4(const vr::HmdMatrix44_t& input)

@@ -18,8 +18,7 @@ CameraManagerOpenVR::CameraManagerOpenVR(std::shared_ptr<IPassthroughRenderer> i
     , m_frameLayout(EStereoFrameLayout::FrameLayout_Mono)
     , m_projectionDistanceFar(5.0f)
     , m_useAlternateProjectionCalc(false)
-    , m_gpuFrameQueue(4)
-    , m_cpuFrameQueue(3)
+    , m_frameQueue(5)
 {
 }
 
@@ -88,9 +87,7 @@ bool CameraManagerOpenVR::InitCamera()
     m_bRunThread = true;
     m_bIsPaused = false;
 
-    m_bUseBlockQueue = (cameraConf.OpenVR_UseBlockQueueForDepth &&
-        m_projectionMode != Projection_StereoReconstruction) ||
-        (cameraConf.OpenVR_UseBlockQueueForDepth && cameraConf.OpenVR_UseBlockQueueForColor);
+    m_bUseBlockQueue = (cameraConf.OpenVR_UseBlockQueue && m_projectionMode != Projection_RoomView2D);
 
     if (!m_serveThread.joinable())
     {
@@ -335,6 +332,26 @@ XrMatrix4x4f CameraManagerOpenVR::GetLeftToRightCameraTransform() const
     return m_cameraLeftToRightPose;
 }
 
+float CameraManagerOpenVR::GetCameraIPD() const
+{
+    if (m_frameLayout == EStereoFrameLayout::FrameLayout_Mono)
+    {
+        return 0.0f;
+    }
+    else
+    {
+        XrVector3f dist, input = { 0,0,0 };
+
+        XrMatrix4x4f_TransformVector3f(&dist, &m_cameraLeftToRightPose, &input);
+        return XrVector3f_Length(&dist);
+    }
+}
+
+XrMatrix4x4f CameraManagerOpenVR::GetCameraViewToHMDTransform(const ERenderEye cameraEye) const
+{
+    return cameraEye == RenderEye_Left ? m_cameraToHMDLeft : m_cameraToHMDRight;
+}
+
 void CameraManagerOpenVR::GetTrackedCameraEyePoses(XrMatrix4x4f& LeftPose, XrMatrix4x4f& RightPose, bool bForceOpenVRValue)
 {
     Config_Camera& cameraConf = m_configManager->GetConfig_Camera();
@@ -380,14 +397,14 @@ void CameraManagerOpenVR::GetTrackedCameraEyePoses(XrMatrix4x4f& LeftPose, XrMat
     else
     {
         XrMatrix4x4f camera0Pose, camera1Pose, transMatrix, rotMatrix;
-
+        // TODO remove negation
         XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.OpenVR_Camera0_Translation[0], -cameraConf.OpenVR_Camera0_Translation[1], -cameraConf.OpenVR_Camera0_Translation[2]);
-        XrMatrix4x4f_CreateRotation(&rotMatrix, -cameraConf.OpenVR_Camera0_Rotation[0], -cameraConf.OpenVR_Camera0_Rotation[1], -cameraConf.OpenVR_Camera0_Rotation[2]);
+        rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.OpenVR_Camera0_Rotation[0], -cameraConf.OpenVR_Camera0_Rotation[1], -cameraConf.OpenVR_Camera0_Rotation[2]));
 
         XrMatrix4x4f_Multiply(&camera0Pose, &rotMatrix, &transMatrix);
 
         XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.OpenVR_Camera1_Translation[0], -cameraConf.OpenVR_Camera1_Translation[1], -cameraConf.OpenVR_Camera1_Translation[2]);
-        XrMatrix4x4f_CreateRotation(&rotMatrix, -cameraConf.OpenVR_Camera1_Rotation[0], -cameraConf.OpenVR_Camera1_Rotation[1], -cameraConf.OpenVR_Camera1_Rotation[2]);
+        rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.OpenVR_Camera1_Rotation[0], -cameraConf.OpenVR_Camera1_Rotation[1], -cameraConf.OpenVR_Camera1_Rotation[2]));
 
         XrMatrix4x4f_Multiply(&camera1Pose, &rotMatrix, &transMatrix); 
 
@@ -484,25 +501,17 @@ void CameraManagerOpenVR::UpdateStaticCameraParameters()
 }
 
 
-FramePtr<CameraGPUFrame> CameraManagerOpenVR::AcquireCameraGPUFrame()
+FramePtr<CameraFrame> CameraManagerOpenVR::AcquireCameraFrame()
 {
-    if (!m_bCameraInitialized) { return FramePtr<CameraGPUFrame>(); }
+    if (!m_bCameraInitialized) { return FramePtr<CameraFrame>(); }
 
-    return m_gpuFrameQueue.AcquireRead();
+    return m_frameQueue.AcquireRead();
 }
 
-void CameraManagerOpenVR::ReleaseCameraGPUFrame(std::shared_ptr<CameraGPUFrame> frame)
+void CameraManagerOpenVR::ReleaseCameraFrame(std::shared_ptr<CameraFrame> frame)
 {
-    m_gpuFrameQueue.ReleaseRead(frame);
+    m_frameQueue.ReleaseRead(frame);
 }
-
-FramePtr<CameraCPUFrame> CameraManagerOpenVR::AcquireCameraCPUFrame()
-{
-    if (!m_bCameraInitialized) { return FramePtr<CameraCPUFrame>(); }
-
-    return m_cpuFrameQueue.AcquireRead();
-}
-
 
 
 void CameraManagerOpenVR::ServeFrames()
@@ -534,21 +543,15 @@ void CameraManagerOpenVR::ServeFrames()
 
         if (m_bIsPaused) { continue; }
 
-        m_bUseBlockQueue = (cameraConf.OpenVR_UseBlockQueueForDepth &&
-            m_projectionMode != Projection_StereoReconstruction) ||
-            (cameraConf.OpenVR_UseBlockQueueForDepth && cameraConf.OpenVR_UseBlockQueueForColor);
+        m_bUseBlockQueue = cameraConf.OpenVR_UseBlockQueue && m_projectionMode != Projection_RoomView2D;
 
-        bool bUseBlockQueueColor = cameraConf.OpenVR_UseBlockQueueForDepth && 
-            cameraConf.OpenVR_UseBlockQueueForColor && 
-            m_projectionMode != Projection_RoomView2D;
-
-        if (m_bUseBlockQueue && !m_serveThreadBlockQueue.joinable())
+        if (m_bUseBlockQueue)
         {
-            m_serveThreadBlockQueue = std::thread(&CameraManagerOpenVR::ServeBlockQueueFrames, this);
-        }
+            if (!m_serveThreadBlockQueue.joinable())
+            {
+                m_serveThreadBlockQueue = std::thread(&CameraManagerOpenVR::ServeBlockQueueFrames, this);
+            }
 
-        if (bUseBlockQueueColor)
-        {
             continue;
         }
         
@@ -602,10 +605,10 @@ void CameraManagerOpenVR::ServeFrames()
 
 
 
-        FramePtr<CameraGPUFrame> gpuFrame = m_gpuFrameQueue.AcquireWrite();
-        if (!gpuFrame.HasFrame())
+        FramePtr<CameraFrame> cameraFrame = m_frameQueue.AcquireWrite();
+        if (!cameraFrame.HasFrame())
         {
-            g_logger->warn("Camera GPU frame underrun!");
+            g_logger->warn("Camera frame underrun!");
             continue;
         }
 
@@ -626,7 +629,7 @@ void CameraManagerOpenVR::ServeFrames()
                 continue;
             }
 
-            vr::EVRTrackedCameraError error = trackedCamera->GetVideoStreamTextureD3D11(m_cameraHandle, frameType, renderer->GetRenderDevice(), &gpuFrame->FrameTextureResource, nullptr, 0);
+            vr::EVRTrackedCameraError error = trackedCamera->GetVideoStreamTextureD3D11(m_cameraHandle, frameType, renderer->GetRenderDevice(), &cameraFrame->GPUFrameSharedTexture, nullptr, 0);
             if (error != vr::VRTrackedCameraError_None)
             {
                 g_logger->error("GetVideoStreamTextureD3D11 error {}", static_cast<int32_t>(error));
@@ -648,19 +651,20 @@ void CameraManagerOpenVR::ServeFrames()
             ID3D11Resource* res;
             srv->GetResource(&res);
             res->QueryInterface(IID_PPV_ARGS(&dxgiRes));
-            dxgiRes->GetSharedHandle(&gpuFrame->FrameTextureResource);
+            dxgiRes->GetSharedHandle(&cameraFrame->GPUFrameSharedTexture);
         }
 
         m_bWaitingForCamera = false;
         lastFrameSequence = frameHeader.nFrameSequence;
 
-        gpuFrame->bIsValid = true;
-        gpuFrame->FrameLayout = m_frameLayout;
-        gpuFrame->bColorsPreadjusted = false;
-        gpuFrame->FrameSequence = frameHeader.nFrameSequence;
-        gpuFrame->FrameExposureTimestamp = frameHeader.ulFrameExposureTime;
-        gpuFrame->FrameSize = { frameHeader.nWidth, frameHeader.nHeight };
-        gpuFrame->bisRectifiedFrame = frameType != vr::VRTrackedCameraFrameType_Distorted;
+        cameraFrame->bHasValidGPUFrame = true;
+        cameraFrame->bHasValidCPUFrame = false;
+        cameraFrame->FrameLayout = m_frameLayout;
+        cameraFrame->bIsGPUColorsPreadjusted = false;
+        cameraFrame->FrameSequence = frameHeader.nFrameSequence;
+        cameraFrame->FrameExposureTimestamp = frameHeader.ulFrameExposureTime;
+        cameraFrame->FrameSize = { frameHeader.nWidth, frameHeader.nHeight };
+        cameraFrame->bIsGPURectifiedFrame = frameType != vr::VRTrackedCameraFrameType_Distorted;
 
         XrMatrix4x4f headToTrackingPose;
         if (!GetHMDPoseForTime(headToTrackingPose, frameHeader.ulFrameExposureTime))
@@ -674,28 +678,36 @@ void CameraManagerOpenVR::ServeFrames()
         XrMatrix4x4f_Multiply(&viewToWorldLeft, &headToTrackingPose, &m_cameraToHMDLeft);
         XrMatrix4x4f_Multiply(&viewToWorldRight, &headToTrackingPose, &m_cameraToHMDRight);
 
-        gpuFrame->CameraLeft.ViewToWorld = viewToWorldLeft;
-        gpuFrame->CameraRight.ViewToWorld = viewToWorldRight;
+        cameraFrame->CameraLeft.ViewToWorld = viewToWorldLeft;
+        cameraFrame->CameraRight.ViewToWorld = viewToWorldRight;
+        cameraFrame->HeadToWorld = headToTrackingPose;
 
         // Camera projection matrix for Room View mode
         if (m_projectionMode == Projection_RoomView2D)
         {
             UpdateRoomViewProjectionMatrix();
 
-            XrMatrix4x4f worldToCameraProjectionLeft;
-            XrMatrix4x4f_Multiply(&worldToCameraProjectionLeft, &viewToWorldLeft, &m_cameraRoomViewProjectionInvLeft);
-            XrMatrix4x4f_Invert(&gpuFrame->CameraLeft.WorldToProjection, &worldToCameraProjectionLeft);
+            XrMatrix4x4f ndcToUVNorm;
+            XrMatrix4x4f_CreateScale(&ndcToUVNorm, 0.5f, 0.5f, 1.0f);
+            ndcToUVNorm.m[12] = 0.5f;
+            ndcToUVNorm.m[13] = 0.5f;
 
-            XrMatrix4x4f worldToCameraProjectionRight;
+            XrMatrix4x4f cameraProjectionToWorldLeft, worldToCameraProjectionLeft;
+            XrMatrix4x4f_Multiply(&cameraProjectionToWorldLeft, &viewToWorldLeft, &m_cameraRoomViewProjectionInvLeft);
+            XrMatrix4x4f_Invert(&worldToCameraProjectionLeft, &cameraProjectionToWorldLeft);
+            XrMatrix4x4f_Multiply(&cameraFrame->CameraLeft.WorldToProjectionUVNorm, &ndcToUVNorm, &worldToCameraProjectionLeft);
+
+            XrMatrix4x4f cameraProjectionToWorldRight, worldToCameraProjectionRight;
             if (m_frameLayout != EStereoFrameLayout::FrameLayout_Mono)
             {
-                XrMatrix4x4f_Multiply(&worldToCameraProjectionRight, &viewToWorldRight, &m_cameraRoomViewProjectionInvRight);
+                XrMatrix4x4f_Multiply(&cameraProjectionToWorldRight, &viewToWorldRight, &m_cameraRoomViewProjectionInvRight);
             }
             else
             {
-                XrMatrix4x4f_Multiply(&worldToCameraProjectionRight, &viewToWorldLeft, &m_cameraRoomViewProjectionInvLeft);
+                XrMatrix4x4f_Multiply(&cameraProjectionToWorldRight, &viewToWorldLeft, &m_cameraRoomViewProjectionInvLeft);
             }
-            XrMatrix4x4f_Invert(&gpuFrame->CameraRight.WorldToProjection, &worldToCameraProjectionRight);
+            XrMatrix4x4f_Invert(&worldToCameraProjectionRight, &cameraProjectionToWorldRight);
+            XrMatrix4x4f_Multiply(&cameraFrame->CameraRight.WorldToProjectionUVNorm, &ndcToUVNorm, &worldToCameraProjectionRight);
         }
 
         m_gpuFrameTimer.EndPerfTimer();
@@ -705,30 +717,23 @@ void CameraManagerOpenVR::ServeFrames()
 
         if (m_bUseBlockQueue || m_projectionMode != Projection_StereoReconstruction)
         {
-            gpuFrame.CommitWrite();
+            cameraFrame.CommitWrite();
             continue;
         }
 
         m_cpuFrameTimer.StartPerfTimer();
-
-        FramePtr<CameraCPUFrame> cpuFrame = m_cpuFrameQueue.AcquireWrite();
-        if (!cpuFrame.HasFrame())
-        {
-            g_logger->warn("Camera CPU frame underrun!");
-            continue;
-        }
 
         bool bGotCPUFrame = false;
 
         // Get the CPU frame for depth reconstruction.
         if(m_appRenderAPI == RenderAPI_Direct3D11 || m_appRenderAPI == RenderAPI_Direct3D12)
         {
-            if (cpuFrame->FrameBuffer.get() == nullptr || cpuFrame->FrameBuffer->size() < m_cameraFrameBufferSize)
+            if (cameraFrame->CPUFrameBuffer.get() == nullptr || cameraFrame->CPUFrameBuffer->size() < m_cameraFrameBufferSize)
             {
-                cpuFrame->FrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
+                cameraFrame->CPUFrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
             }
 
-            vr::EVRTrackedCameraError error = trackedCamera->GetVideoStreamFrameBuffer(m_cameraHandle, frameType, cpuFrame->FrameBuffer->data(), (uint32_t)cpuFrame->FrameBuffer->size(), nullptr, 0);
+            vr::EVRTrackedCameraError error = trackedCamera->GetVideoStreamFrameBuffer(m_cameraHandle, frameType, cameraFrame->CPUFrameBuffer->data(), (uint32_t)cameraFrame->CPUFrameBuffer->size(), nullptr, 0);
             if (error != vr::VRTrackedCameraError_None)
             {
                 g_logger->error("GetVideoStreamFrameBuffer error {}", static_cast<int32_t>(error));
@@ -740,11 +745,11 @@ void CameraManagerOpenVR::ServeFrames()
         }
         // GetVideoStreamFrameBuffer crashes when used with Vulkan and OpenGL apps,
         // for those APIs we manually copy it from the GPU texture instead.
-        else if (m_renderAPI == RenderAPI_Direct3D11 && gpuFrame->FrameTextureResource != nullptr)
+        else if (m_renderAPI == RenderAPI_Direct3D11 && cameraFrame->GPUFrameSharedTexture != nullptr)
         {
-            if (cpuFrame->FrameBuffer.get() == nullptr || cpuFrame->FrameBuffer->size() < m_cameraFrameBufferSize)
+            if (cameraFrame->CPUFrameBuffer.get() == nullptr || cameraFrame->CPUFrameBuffer->size() < m_cameraFrameBufferSize)
             {
-                cpuFrame->FrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
+                cameraFrame->CPUFrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
             }
 
             std::shared_ptr<IPassthroughRenderer> renderer = m_inlineRenderer.lock();
@@ -754,34 +759,26 @@ void CameraManagerOpenVR::ServeFrames()
                 std::shared_lock accessLock(renderer->GetAccessMutex(), std::try_to_lock);
                 if (accessLock.owns_lock())
                 {
-                    bGotCPUFrame = renderer->DownloadTextureToCPU(gpuFrame->FrameTextureResource, frameHeader.nWidth, frameHeader.nHeight, (uint32_t)cpuFrame->FrameBuffer->size(), cpuFrame->FrameBuffer->data());
+                    bGotCPUFrame = renderer->DownloadTextureToCPU(cameraFrame->GPUFrameSharedTexture, frameHeader.nWidth, frameHeader.nHeight, (uint32_t)cameraFrame->CPUFrameBuffer->size(), cameraFrame->CPUFrameBuffer->data());
                 }
             }
         }
 
-        gpuFrame.CommitWrite();
-
         if (bGotCPUFrame)
         {
-            cpuFrame->bIsValid = true;
-            cpuFrame->bIsRaw = false;
-            cpuFrame->RawFrameDataBytes = 0;
-            cpuFrame->FrameExposureTimestamp = frameHeader.ulFrameExposureTime;
-            cpuFrame->FrameLayout = m_frameLayout;
-            cpuFrame->FrameSequence = lastFrameSequence;
-            cpuFrame->FrameSize = { m_cameraTextureWidth, m_cameraTextureHeight };
-            cpuFrame->CameraViewToWorldLeft = viewToWorldLeft;
-            cpuFrame->CameraViewToWorldRight = viewToWorldRight;
+            cameraFrame->bHasValidCPUFrame = true;
+            cameraFrame->bCPUFrameIsRaw = false;
+            cameraFrame->RawCPUFrameDataBytes = 0;
 
             if (m_configManager->CheckFrameTextureDumpPending())
             {
-                DumpCameraFrameTexture(cpuFrame->FrameBuffer, m_cameraTextureWidth, m_cameraTextureHeight, "OpenVR");
+                DumpCameraFrameTexture(cameraFrame->CPUFrameBuffer, m_cameraTextureWidth, m_cameraTextureHeight, "OpenVR");
             }
-
-            cpuFrame.CommitWrite();
 
             m_cpuFrameTimer.EndPerfTimer();
         }
+
+        cameraFrame.CommitWrite();
     }
 }
 
@@ -888,10 +885,6 @@ void CameraManagerOpenVR::ServeBlockQueueFrames()
         if (!m_bRunThread) { return; }
 
         if (m_bIsPaused || !m_bUseBlockQueue) { continue; }
-
-        bool bUseBlockQueueColor = cameraConf.OpenVR_UseBlockQueueForDepth &&
-            cameraConf.OpenVR_UseBlockQueueForColor &&
-            m_projectionMode != Projection_RoomView2D;
 
         uint64_t frameSequence = 0;
         uint64_t frameExposureTimestamp = 0;
@@ -1032,10 +1025,10 @@ void CameraManagerOpenVR::ServeBlockQueueFrames()
 
         
 
-        FramePtr<CameraCPUFrame> cpuFrame = m_cpuFrameQueue.AcquireWrite();
-        if (!cpuFrame.HasFrame())
+        FramePtr<CameraFrame> cameraFrame = m_frameQueue.AcquireWrite();
+        if (!cameraFrame.HasFrame())
         {
-            g_logger->warn("Camera CPU frame underrun!");
+            g_logger->warn("Camera frame underrun!");
 
             queueError = vrBlockQueue->ReleaseReadOnlyBlock(rawFrameQueue, readHandle);
             if (queueError != vr::EBlockQueueError_BlockQueueError_None)
@@ -1046,12 +1039,12 @@ void CameraManagerOpenVR::ServeBlockQueueFrames()
             continue;
         }
 
-        if (cpuFrame->FrameBuffer.get() == nullptr || cpuFrame->FrameBuffer->size() < rawFrameDataBytes)
+        if (cameraFrame->CPUFrameBuffer.get() == nullptr || cameraFrame->CPUFrameBuffer->size() < rawFrameDataBytes)
         {
-            cpuFrame->FrameBuffer = std::make_shared<std::vector<uint8_t>>(rawFrameDataBytes);
+            cameraFrame->CPUFrameBuffer = std::make_shared<std::vector<uint8_t>>(rawFrameDataBytes);
         }
 
-        memcpy(cpuFrame->FrameBuffer->data(), readBuffer, rawFrameDataBytes);
+        memcpy(cameraFrame->CPUFrameBuffer->data(), readBuffer, rawFrameDataBytes);
 
         queueError = vrBlockQueue->ReleaseReadOnlyBlock(rawFrameQueue, readHandle);
         if (queueError != vr::EBlockQueueError_BlockQueueError_None)
@@ -1061,79 +1054,52 @@ void CameraManagerOpenVR::ServeBlockQueueFrames()
 
         if (m_configManager->CheckFrameTextureDumpPending())
         {
-            DumpCameraFrameTexture(cpuFrame->FrameBuffer, rawFrameWidth, rawFrameHeight, "OpenVR-BlockQueue");
+            DumpCameraFrameTexture(cameraFrame->CPUFrameBuffer, rawFrameWidth, rawFrameHeight, "OpenVR-BlockQueue");
         }
 
         bWaitingForCamera = false;
         m_bWaitingForCamera = false;
         lastFrameSequence = frameSequence;
 
-        cpuFrame->bIsValid = true;
-        cpuFrame->bIsRaw = true;
-        cpuFrame->FrameLayout = m_frameLayout;
-        cpuFrame->RawFrameFormat = frameFormat;
-        cpuFrame->FrameSize = { m_cameraTextureWidth, m_cameraTextureHeight };
-        cpuFrame->RawFrameSize = { (uint32_t)rawFrameWidth, (uint32_t)rawFrameHeight };
-        cpuFrame->RawFrameDataBytes = rawFrameDataBytes;
-        cpuFrame->FrameExposureTimestamp = frameExposureTimestamp;
-        cpuFrame->FrameSequence = (uint32_t)frameSequence;
+        cameraFrame->bHasValidCPUFrame = true;
+        cameraFrame->bHasValidGPUFrame = false;
+        cameraFrame->bCPUFrameIsRaw = true;
+        cameraFrame->FrameLayout = m_frameLayout;
+        cameraFrame->RawCPUFrameFormat = frameFormat;
+        cameraFrame->FrameSize = { m_cameraTextureWidth, m_cameraTextureHeight };
+        cameraFrame->RawCPUFrameSize = { (uint32_t)rawFrameWidth, (uint32_t)rawFrameHeight };
+        cameraFrame->RawCPUFrameDataBytes = rawFrameDataBytes;
+        cameraFrame->FrameExposureTimestamp = frameExposureTimestamp;
+        cameraFrame->FrameSequence = (uint32_t)frameSequence;
 
-        XrMatrix4x4f_Multiply(&cpuFrame->CameraViewToWorldLeft, &headToTrackingPose, &m_cameraToHMDLeft);
-        XrMatrix4x4f_Multiply(&cpuFrame->CameraViewToWorldRight, &headToTrackingPose, &m_cameraToHMDRight);
-        
+        XrMatrix4x4f_Multiply(&cameraFrame->CameraLeft.ViewToWorld, &headToTrackingPose, &m_cameraToHMDLeft);
+        XrMatrix4x4f_Multiply(&cameraFrame->CameraRight.ViewToWorld, &headToTrackingPose, &m_cameraToHMDRight);
+        cameraFrame->HeadToWorld = headToTrackingPose;
 
         m_cpuFrameTimer.EndPerfTimer();
+    
+        m_gpuFrameTimer.StartPerfTimer();
 
-        if (bUseBlockQueueColor)
+        std::shared_ptr<AsyncRenderer> asyncRenderer = m_asyncRenderer.lock();
+        if (!asyncRenderer.get())
         {
-            cpuFrame.CommitWriteAndAcquireRead();
-            CopyCPUFrameToGPU(cpuFrame.GetSharedPointer());
-        }  
-        else
-        {
-            cpuFrame.CommitWrite();
+            cameraFrame.CommitWrite();
+            continue;
         }
+
+        if (asyncRenderer->CopyAndDecodeCameraFrame(cameraFrame.GetSharedPointer()))
+        {
+            cameraFrame->bHasValidGPUFrame = true;
+            cameraFrame->bIsGPUColorsPreadjusted = m_configManager->CheckEnableAsyncColorAdjustment();
+            cameraFrame->bIsGPURectifiedFrame = false;
+
+            m_gpuFrameTimer.EndPerfTimer();
+        }
+
+        
+       
+        cameraFrame.CommitWrite();
     }
-}
-
-
-void CameraManagerOpenVR::CopyCPUFrameToGPU(std::shared_ptr<CameraCPUFrame> inFrame)
-{
-    m_gpuFrameTimer.StartPerfTimer();
-
-    std::shared_ptr<AsyncRenderer> asyncRenderer = m_asyncRenderer.lock();
-    if (!asyncRenderer.get())
-    {
-        return;
-    }
-
-    FramePtr<CameraGPUFrame> gpuFrame = m_gpuFrameQueue.AcquireWrite();
-    if (!gpuFrame.HasFrame())
-    {
-        g_logger->warn("Camera GPU frame underrun!");
-        return;
-    }
-
-    if (asyncRenderer->CopyAndDecodeCameraFrame(inFrame, &gpuFrame->FrameTextureResource))
-    {      
-        gpuFrame->bIsValid = true;
-        gpuFrame->FrameLayout = m_frameLayout;
-        gpuFrame->FrameSequence = inFrame->FrameSequence;
-        gpuFrame->FrameExposureTimestamp = inFrame->FrameExposureTimestamp;
-        gpuFrame->CameraLeft.ViewToWorld = inFrame->CameraViewToWorldLeft;
-        gpuFrame->CameraRight.ViewToWorld = inFrame->CameraViewToWorldRight;
-        gpuFrame->bColorsPreadjusted = m_configManager->CheckEnableAsyncColorAdjustment();
-        gpuFrame->bisRectifiedFrame = false;
-        gpuFrame->FrameSize = inFrame->FrameSize;
-
-        gpuFrame.CommitWrite();
-    }
-    else
-    {
-        gpuFrame->bIsValid = false;
-    }
-
-    m_gpuFrameTimer.EndPerfTimer();
 }
 
 

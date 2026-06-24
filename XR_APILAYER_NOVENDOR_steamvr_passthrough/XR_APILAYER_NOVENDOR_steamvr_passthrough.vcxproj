@@ -195,6 +195,7 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
     <ClInclude Include="..\shared\spdlog_ipc_sink.h" />
     <ClInclude Include="..\shared\version.h" />
     <ClInclude Include="async_frame_decoder.h" />
+    <ClInclude Include="async_optical_flow.h" />
     <ClInclude Include="async_renderer.h" />
     <ClInclude Include="camera_manager.h" />
     <ClInclude Include="check.h" />
@@ -204,6 +205,7 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
     <ClInclude Include="framework\log.h" />
     <ClInclude Include="framework\util.h" />
     <ClInclude Include="frame_queue.h" />
+    <ClInclude Include="hmd_render_params.h" />
     <ClInclude Include="layer_structs.h" />
     <ClInclude Include="menu_handler.h" />
     <ClInclude Include="mesh.h" />
@@ -226,6 +228,7 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
     <ClCompile Include="..\shared\pathutil.cpp" />
     <ClCompile Include="..\shared\perfutil.cpp" />
     <ClCompile Include="async_frame_decoder.cpp" />
+    <ClCompile Include="async_optical_flow.cpp" />
     <ClCompile Include="async_renderer.cpp" />
     <ClCompile Include="camera_manager_opencv.cpp" />
     <ClCompile Include="camera_manager_openvr.cpp" />
@@ -256,14 +259,6 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
     <None Include="framework\layer_apis.py" />
   </ItemGroup>
   <ItemGroup>
-    <FxCompile Include="shaders\alpha_prepass_masked_fullscreen_ps.hlsl">
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\alpha_prepass_masked_fullscreen_ps.h</HeaderFileOutput>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\alpha_prepass_masked_fullscreen_ps.h</HeaderFileOutput>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_AlphaPrepassMaskedFullscreenPS</VariableName>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_AlphaPrepassMaskedFullscreenPS</VariableName>
-    </FxCompile>
     <FxCompile Include="shaders\alpha_prepass_masked_ps.hlsl">
       <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_AlphaPrepassMaskedPS</VariableName>
       <ObjectFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -288,8 +283,15 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
       <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\alpha_prepass_ps.h</HeaderFileOutput>
     </FxCompile>
-    <None Include="shaders\vulkan_fill_holes.comp.glsl" />
-    <None Include="shaders\vulkan_joint_bilateral.comp.glsl" />
+    <None Include="shaders\vulkan_depth_history_reprojection.comp.glsl" />
+    <None Include="shaders\vulkan_depth_bilateral.comp.glsl" />
+    <None Include="shaders\vulkan_depth_map_fill.comp.glsl" />
+    <None Include="shaders\vulkan_disparity_guided_edge_enhance.comp.glsl" />
+    <None Include="shaders\vulkan_disparity_to_depth_reprojection.comp.glsl" />
+    <None Include="shaders\vulkan_disparity_fill_holes.comp.glsl" />
+    <None Include="shaders\vulkan_frame_rectify.comp.glsl" />
+    <None Include="shaders\vulkan_disparity_joint_bilateral.comp.glsl" />
+    <None Include="shaders\vulkan_motion_vectors_to_disparity.comp.glsl" />
     <None Include="shaders\vulkan_texture_decode.comp.glsl" />
     <None Include="shaders\vs_outputs.hlsl">
       <FileType>Document</FileType>
@@ -346,46 +348,6 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
       <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\depth_write_ps.h</HeaderFileOutput>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="shaders\depth_write_temporal_ps.hlsl">
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\depth_write_temporal_ps.h</HeaderFileOutput>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\depth_write_temporal_ps.h</HeaderFileOutput>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_depthWriteTemporalPS</VariableName>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_depthWriteTemporalPS</VariableName>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_composite_ps.hlsl">
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\fullscreen_passthrough_composite_ps.h</HeaderFileOutput>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\fullscreen_passthrough_composite_ps.h</HeaderFileOutput>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_FullscreenPassthroughCompositePS</VariableName>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_FullscreenPassthroughCompositePS</VariableName>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_composite_temporal_ps.hlsl">
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\fullscreen_passthrough_composite_temporal_ps.h</HeaderFileOutput>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\fullscreen_passthrough_composite_temporal_ps.h</HeaderFileOutput>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_FullscreenPassthroughCompositeTemporalPS</VariableName>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_FullscreenPassthroughCompositeTemporalPS</VariableName>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_ps.hlsl">
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_FullscreenPassthroughPS</VariableName>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_FullscreenPassthroughPS</VariableName>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\fullscreen_passthrough_ps.h</HeaderFileOutput>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\fullscreen_passthrough_ps.h</HeaderFileOutput>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_temporal_ps.hlsl">
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\fullscreen_passthrough_temporal_ps.h</HeaderFileOutput>
-      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\fullscreen_passthrough_temporal_ps.h</HeaderFileOutput>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_FullscreenPassthroughTemporalPS</VariableName>
-      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
-      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_FullscreenPassthroughTemporalPS</VariableName>
-    </FxCompile>
     <FxCompile Include="shaders\fullscreen_quad_vs.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Vertex</ShaderType>
@@ -394,9 +356,6 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
       <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\fullscreen_quad_vs.h</HeaderFileOutput>
       <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_FullscreenQuadVS</VariableName>
     </FxCompile>
-    <None Include="shaders\fullscreen_util.hlsl">
-      <FileType>Document</FileType>
-    </None>
     <FxCompile Include="shaders\mesh_rigid_vs.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
       <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\mesh_rigid_vs.h</HeaderFileOutput>
@@ -414,6 +373,22 @@ copy $(SolutionDir)THIRD_PARTY $(OutDir)THIRD_PARTY.txt</Command>
       </ObjectFileOutput>
       <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\passthrough_ps.h</HeaderFileOutput>
       <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_PassthroughPS</VariableName>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="shaders\passthrough_stereo_composite_ps.hlsl">
+      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\passthrough_stereo_composite_ps.h</HeaderFileOutput>
+      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\passthrough_stereo_composite_ps.h</HeaderFileOutput>
+      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_PassthroughStereoCompositePS</VariableName>
+      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_PassthroughStereoCompositePS</VariableName>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="shaders\passthrough_stereo_composite_temporal_ps.hlsl">
+      <VariableName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">g_PassthroughStereoCompositeTemporalPS</VariableName>
+      <VariableName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">g_PassthroughStereoCompositeTemporalPS</VariableName>
+      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">shaders\passthrough_stereo_composite_temporal_ps.h</HeaderFileOutput>
+      <HeaderFileOutput Condition="'$(Configuration)|$(Platform)'=='Release|x64'">shaders\passthrough_stereo_composite_temporal_ps.h</HeaderFileOutput>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="shaders\passthrough_stereo_vs.hlsl">

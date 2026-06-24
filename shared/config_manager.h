@@ -37,7 +37,9 @@ enum ESelectedDebugOverlay
 	DebugOverlay_CameraSelction,
 	DebugOverlay_TemporalBlending,
 	DebugOverlay_TemporalClipping,
-	DebugOverlay_DiscontinuityFiltering
+	DebugOverlay_DiscontinuityFiltering,
+	DebugOverlay_CameraPixelOffset,
+	DebugOverlay_MotionVectors
 };
 
 enum EDebugTextureFormat
@@ -102,6 +104,11 @@ struct alignas(4) Config_Main
 	float TemporalFilteringFactor = 0.9f;
 	float TemporalFilteringRejectionOffset = 0.0f;
 
+	bool CompositeStereoCameras = true;
+	bool BlendStereoCameras = false;
+	float StereoBlendCameraFactor = 1.0f;
+	float StereoBlendExponent = 2.0f;
+
 	bool RequireSteamVRRuntime = true;
 	bool ShowSettingDescriptions = true;
 	bool UseLegacyVulkanRenderer = false;
@@ -149,6 +156,11 @@ struct alignas(4) Config_Main
 		TemporalFilteringFactor = (float)ini.GetDoubleValue(section, "TemporalFilteringFactor", TemporalFilteringFactor);
 		TemporalFilteringRejectionOffset = (float)ini.GetDoubleValue(section, "TemporalFilteringRejectionOffset", TemporalFilteringRejectionOffset);
 
+		CompositeStereoCameras = ini.GetBoolValue(section, "CompositeStereoCameras", CompositeStereoCameras);
+		BlendStereoCameras = ini.GetBoolValue(section, "BlendStereoCameras", BlendStereoCameras);
+		StereoBlendCameraFactor = (float)ini.GetDoubleValue(section, "StereoBlendCameraFactor", StereoBlendCameraFactor);
+		StereoBlendExponent = (float)ini.GetDoubleValue(section, "StereoBlendExponent", StereoBlendExponent);
+
 		RequireSteamVRRuntime = ini.GetBoolValue(section, "RequireSteamVRRuntime", RequireSteamVRRuntime);
 		ShowSettingDescriptions = ini.GetBoolValue(section, "ShowSettingDescriptions", ShowSettingDescriptions);
 		UseLegacyVulkanRenderer = ini.GetBoolValue(section, "UseLegacyVulkanRenderer", UseLegacyVulkanRenderer);
@@ -190,6 +202,11 @@ struct alignas(4) Config_Main
 		ini.SetLongValue(section, "TemporalFilteringSampling", TemporalFilteringSampling);
 		ini.SetDoubleValue(section, "TemporalFilteringFactor", TemporalFilteringFactor);
 		ini.SetDoubleValue(section, "TemporalFilteringRejectionOffset", TemporalFilteringRejectionOffset);
+
+		ini.SetBoolValue(section, "CompositeStereoCameras", CompositeStereoCameras);
+		ini.SetBoolValue(section, "BlendStereoCameras", BlendStereoCameras);
+		ini.SetDoubleValue(section, "StereoBlendCameraFactor", StereoBlendCameraFactor);
+		ini.SetDoubleValue(section, "StereoBlendExponent", StereoBlendExponent);
 
 		ini.SetBoolValue(section, "RequireSteamVRRuntime", RequireSteamVRRuntime);
 		ini.SetBoolValue(section, "ShowSettingDescriptions", ShowSettingDescriptions);
@@ -250,8 +267,7 @@ struct alignas(4) Config_Camera
 	float Camera1_IntrinsicsDist[4] = { 0.0f };
 	int Camera1_IntrinsicsSensorPixels[2] = { 1, 1 };
 
-	bool OpenVR_UseBlockQueueForColor = true;
-	bool OpenVR_UseBlockQueueForDepth = true;
+	bool OpenVR_UseBlockQueue = true;
 	bool OpenVRCustomCalibration = false;
 	bool OpenVR_CameraHasFisheyeLens = true;
 
@@ -330,8 +346,7 @@ struct alignas(4) Config_Camera
 		Camera1_IntrinsicsSensorPixels[0] = (int)ini.GetLongValue(section, "Camera1_IntrinsicsSensorPixelsX", Camera1_IntrinsicsSensorPixels[0]);
 		Camera1_IntrinsicsSensorPixels[1] = (int)ini.GetLongValue(section, "Camera1_IntrinsicsSensorPixelsY", Camera1_IntrinsicsSensorPixels[1]);
 
-		OpenVR_UseBlockQueueForColor = ini.GetBoolValue(section, "OpenVR_UseBlockQueueForColor", OpenVR_UseBlockQueueForColor);
-		OpenVR_UseBlockQueueForDepth = ini.GetBoolValue(section, "OpenVR_UseBlockQueueForDepth", OpenVR_UseBlockQueueForDepth);
+		OpenVR_UseBlockQueue = ini.GetBoolValue(section, "OpenVR_UseBlockQueue", OpenVR_UseBlockQueue);
 		OpenVRCustomCalibration = ini.GetBoolValue(section, "OpenVRCustomCalibration", OpenVRCustomCalibration);
 		OpenVR_CameraHasFisheyeLens = ini.GetBoolValue(section, "OpenVR_CameraHasFisheyeLens", OpenVR_CameraHasFisheyeLens);
 
@@ -430,8 +445,7 @@ struct alignas(4) Config_Camera
 		ini.SetLongValue(section, "Camera1_IntrinsicsSensorPixelsX", Camera1_IntrinsicsSensorPixels[0]);
 		ini.SetLongValue(section, "Camera1_IntrinsicsSensorPixelsY", Camera1_IntrinsicsSensorPixels[1]);
 
-		ini.SetBoolValue(section, "OpenVR_UseBlockQueueForColor", OpenVR_UseBlockQueueForColor);
-		ini.SetBoolValue(section, "OpenVR_UseBlockQueueForDepth", OpenVR_UseBlockQueueForDepth);
+		ini.SetBoolValue(section, "OpenVR_UseBlockQueue", OpenVR_UseBlockQueue);
 		ini.SetBoolValue(section, "OpenVRCustomCalibration", OpenVRCustomCalibration);
 		ini.SetBoolValue(section, "OpenVR_CameraHasFisheyeLens", OpenVR_CameraHasFisheyeLens);
 
@@ -585,6 +599,12 @@ struct alignas(4) Config_Extensions
 	}
 };
 
+enum EStereoEstimation_Mode
+{
+	StereoEstimation_SGBM = 0,
+	StereoEstimation_OpticalFlow = 1
+};
+
 enum EStereoSGBM_Mode
 {
 	StereoMode_SGBM = 0,
@@ -610,15 +630,16 @@ struct alignas(4) Config_Stereo
 	bool StereoUseBWInputAlpha = false;
 	bool StereoUseHexagonGridMesh = false;
 	bool StereoFillHoles = true;
-	int StereoFillHolesIterations = 7;
+	int StereoFillHolesIterations = 4;
 	bool StereoDrawBackground = false;
 	int StereoFrameSkip = 0;
 	int StereoDownscaleFactor = 3;
 
 	bool StereoUseDisparityTemporalFiltering = false;
-	float StereoDisparityTemporalFilteringStrength = 0.9f;
-	float StereoDisparityTemporalFilteringDistance = 0.5f;
-	int StereoDepthMapScale = 1;
+	bool StereoDisparityTemporalFiltering_UseOFMotionVectors = true;
+	float StereoDisparityTemporalFilteringStrength = 0.99f;
+	float StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
+	int StereoDisparityTemporalFilteringDecayBuffer = 2;
 
 	bool StereoDisparityBothEyes = true;
 	int StereoDisparityFilterWidth = 0;
@@ -627,15 +648,14 @@ struct alignas(4) Config_Stereo
 	float StereoCutoutFactor = 3.0f;
 	float StereoCutoutOffset = 1.0f;
 	float StereoCutoutFilterWidth = 1.5f;
-	float StereoCutoutCombineFactor = 1.0f;
-	float StereoCutoutSecondaryCameraWeight = 0.5f;
 
-	float StereoDepthContourStrength = 2.0f;
-	float StereoDepthContourThreshold = 3.0f;
+	float StereoDepthContourStrength = 1.0f;
+	float StereoDepthContourThreshold = 2.0f;
 
-	float StereoDepthFullscreenContourStrength = 1.0f;
-	float StereoDepthFullscreenContourThreshold = 0.15f;
-	int StereoDepthFullscreenContourFilterWidth = 2;
+	float StereoOcclusionSampleOffsetFactor = 1.4f;
+	int StereoOcclusionSampleOffsetBorderShift = 2;
+
+	EStereoEstimation_Mode StereoEstimationMode = StereoEstimation_SGBM;
 
 	int StereoBlockSize = 5;
 	int StereoMinDisparity = 0;
@@ -654,12 +674,25 @@ struct alignas(4) Config_Stereo
 	float StereoFilteringWLS_Sigma = 0.5f;
 	float StereoFilteringWLS_ConfidenceRadius = 0.5f;
 
+	bool StereoFilteringEdgeEnhance_Enable = true;
+	int StereoFilteringEdgeEnhance_SearchDistance = 8;
+	float StereoFilteringEdgeEnhance_DisparityTreshold = 0.2f;
+	float StereoFilteringEdgeEnhance_LumaTreshold = 0.02f;
+	float StereoFilteringEdgeEnhance_ChromaTreshold = 0.02f;
+
 	bool StereoFilteringBilateral_Enable = false;
 	int StereoFilteringBilateral_OutputScale = 1;
-	int StereoFilteringBilateral_Distance = 9;
+	int StereoFilteringBilateral_Distance = 4;
 	float StereoFilteringBilateral_DispCutoff = 0.3f;
 	float StereoFilteringBilateral_SigmaSpace = 10.0f;
 	float StereoFilteringBilateral_SigmaLuma = 0.01f;
+	float StereoFilteringBilateral_SigmaChroma = 0.01f;
+	float StereoFilteringBilateral_JointInfluence = 1.0f;
+
+	bool StereoFilteringPostBilateral_Enable = false;
+	int StereoFilteringPostBilateral_Distance = 2;
+	float StereoFilteringPostBilateral_SigmaSpace = 10.0f;
+	float StereoFilteringPostBilateral_SigmaDepth = 0.01f;
 
 	void ParseConfig(CSimpleIniA& ini, const char* section)
 	{
@@ -673,10 +706,12 @@ struct alignas(4) Config_Stereo
 		StereoDrawBackground = ini.GetBoolValue(section, "StereoDrawBackground", StereoDrawBackground);
 		StereoFrameSkip = ini.GetLongValue(section, "StereoFrameSkip", StereoFrameSkip);
 		StereoDownscaleFactor = ini.GetLongValue(section, "StereoDownscaleFactor", StereoDownscaleFactor);
+
 		StereoUseDisparityTemporalFiltering = ini.GetBoolValue(section, "StereoUseDisparityTemporalFiltering", StereoUseDisparityTemporalFiltering);
+		StereoDisparityTemporalFiltering_UseOFMotionVectors = ini.GetBoolValue(section, "StereoDisparityTemporalFiltering_UseOFMotionVectors", StereoDisparityTemporalFiltering_UseOFMotionVectors);
 		StereoDisparityTemporalFilteringStrength = (float)ini.GetDoubleValue(section, "StereoDisparityTemporalFilteringStrength", StereoDisparityTemporalFilteringStrength);
-		StereoDisparityTemporalFilteringDistance = (float)ini.GetDoubleValue(section, "StereoDisparityTemporalFilteringDistance", StereoDisparityTemporalFilteringDistance);
-		StereoDepthMapScale = ini.GetLongValue(section, "StereoDepthMapScale", StereoDepthMapScale);
+		StereoDisparityTemporalFilteringMaxBlendDistance = (float)ini.GetDoubleValue(section, "StereoDisparityTemporalFilteringMaxBlendDistance", StereoDisparityTemporalFilteringMaxBlendDistance);
+		StereoDisparityTemporalFilteringDecayBuffer = ini.GetLongValue(section, "StereoDisparityTemporalFilteringDecayBuffer", StereoDisparityTemporalFilteringDecayBuffer);
 
 		StereoDisparityBothEyes = ini.GetBoolValue(section, "StereoDisparityBothEyes", StereoDisparityBothEyes);
 		StereoCutoutEnabled = ini.GetBoolValue(section, "StereoCutoutEnabled", StereoCutoutEnabled);
@@ -685,15 +720,14 @@ struct alignas(4) Config_Stereo
 		StereoDisparityFilterWidth = (int)ini.GetLongValue(section, "StereoDisparityFilterWidth", StereoDisparityFilterWidth);
 		StereoDisparityFilterConfidenceCutout = (float)ini.GetDoubleValue(section, "StereoDisparityFilterConfidenceCutout", StereoDisparityFilterConfidenceCutout);
 		StereoCutoutFilterWidth = (float)ini.GetDoubleValue(section, "StereoCutoutFilterWidth", StereoCutoutFilterWidth);
-		StereoCutoutCombineFactor = (float)ini.GetDoubleValue(section, "StereoCutoutCombineFactor", StereoCutoutCombineFactor);
-		StereoCutoutSecondaryCameraWeight = (float)ini.GetDoubleValue(section, "StereoCutoutSecondaryCameraWeight", StereoCutoutSecondaryCameraWeight);
 
 		StereoDepthContourStrength = (float)ini.GetDoubleValue(section, "StereoDepthContourStrength", StereoDepthContourStrength);
 		StereoDepthContourThreshold = (float)ini.GetDoubleValue(section, "StereoDepthContourThreshold", StereoDepthContourThreshold);
 
-		StereoDepthFullscreenContourStrength = (float)ini.GetDoubleValue(section, "StereoDepthFullscreenContourStrength", StereoDepthFullscreenContourStrength);
-		StereoDepthFullscreenContourThreshold = (float)ini.GetDoubleValue(section, "StereoDepthFullscreenContourThreshold", StereoDepthFullscreenContourThreshold);
-		StereoDepthFullscreenContourFilterWidth = ini.GetLongValue(section, "StereoDepthFullscreenContourFilterWidth", StereoDepthFullscreenContourFilterWidth);
+		StereoOcclusionSampleOffsetFactor = (float)ini.GetDoubleValue(section, "StereoOcclusionSampleOffsetFactor", StereoOcclusionSampleOffsetFactor);
+		StereoOcclusionSampleOffsetBorderShift = ini.GetLongValue(section, "StereoOcclusionSampleOffsetBorderShift", StereoOcclusionSampleOffsetBorderShift);
+		
+		StereoEstimationMode = (EStereoEstimation_Mode)ini.GetLongValue(section, "StereoEstimationMode", StereoEstimationMode);
 
 		StereoBlockSize = ini.GetLongValue(section, "StereoBlockSize", StereoBlockSize);
 		StereoMinDisparity = ini.GetLongValue(section, "StereoMinDisparity", StereoMinDisparity);
@@ -711,6 +745,12 @@ struct alignas(4) Config_Stereo
 		StereoFilteringWLS_Lambda = (float)ini.GetDoubleValue(section, "StereoFilteringWLS_Lambda", StereoFilteringWLS_Lambda);
 		StereoFilteringWLS_Sigma = (float)ini.GetDoubleValue(section, "StereoFilteringWLS_Sigma", StereoFilteringWLS_Sigma);
 		StereoFilteringWLS_ConfidenceRadius = (float)ini.GetDoubleValue(section, "StereoFilteringWLS_ConfidenceRadius", StereoFilteringWLS_ConfidenceRadius);
+
+		StereoFilteringEdgeEnhance_Enable = ini.GetBoolValue(section, "StereoFilteringEdgeEnhance_Enable", StereoFilteringEdgeEnhance_Enable);
+		StereoFilteringEdgeEnhance_SearchDistance = ini.GetLongValue(section, "StereoFilteringEdgeEnhance_SearchDistance", StereoFilteringEdgeEnhance_SearchDistance);
+		StereoFilteringEdgeEnhance_DisparityTreshold = (float)ini.GetDoubleValue(section, "StereoFilteringEdgeEnhance_DisparityTreshold", StereoFilteringEdgeEnhance_DisparityTreshold);
+		StereoFilteringEdgeEnhance_LumaTreshold = (float)ini.GetDoubleValue(section, "StereoFilteringEdgeEnhance_LumaTreshold", StereoFilteringEdgeEnhance_LumaTreshold);
+		StereoFilteringEdgeEnhance_ChromaTreshold = (float)ini.GetDoubleValue(section, "StereoFilteringEdgeEnhance_ChromaTreshold", StereoFilteringEdgeEnhance_ChromaTreshold);
 		
 		StereoFilteringBilateral_Enable = ini.GetBoolValue(section, "StereoFilteringBilateral_Enable", StereoFilteringBilateral_Enable);
 		StereoFilteringBilateral_OutputScale = ini.GetLongValue(section, "StereoFilteringBilateral_OutputScale", StereoFilteringBilateral_OutputScale);
@@ -718,6 +758,13 @@ struct alignas(4) Config_Stereo
 		StereoFilteringBilateral_DispCutoff = (float)ini.GetDoubleValue(section, "StereoFilteringBilateral_DispCutoff", StereoFilteringBilateral_DispCutoff);
 		StereoFilteringBilateral_SigmaSpace = (float)ini.GetDoubleValue(section, "StereoFilteringBilateral_SigmaSpace", StereoFilteringBilateral_SigmaSpace);
 		StereoFilteringBilateral_SigmaLuma = (float)ini.GetDoubleValue(section, "StereoFilteringBilateral_SigmaLuma", StereoFilteringBilateral_SigmaLuma);
+		StereoFilteringBilateral_SigmaChroma = (float)ini.GetDoubleValue(section, "StereoFilteringBilateral_SigmaChroma", StereoFilteringBilateral_SigmaChroma);
+		StereoFilteringBilateral_JointInfluence = (float)ini.GetDoubleValue(section, "StereoFilteringBilateral_JointInfluence", StereoFilteringBilateral_JointInfluence);
+
+		StereoFilteringPostBilateral_Enable = ini.GetBoolValue(section, "StereoFilteringPostBilateral_Enable", StereoFilteringPostBilateral_Enable);
+		StereoFilteringPostBilateral_Distance = ini.GetLongValue(section, "StereoFilteringPostBilateral_Distance", StereoFilteringPostBilateral_Distance);
+		StereoFilteringPostBilateral_SigmaSpace = (float)ini.GetDoubleValue(section, "StereoFilteringPostBilateral_SigmaSpace", StereoFilteringPostBilateral_SigmaSpace);
+		StereoFilteringPostBilateral_SigmaDepth = (float)ini.GetDoubleValue(section, "StereoFilteringPostBilateral_SigmaDepth", StereoFilteringPostBilateral_SigmaDepth);
 	}
 
 	void UpdateConfig(CSimpleIniA& ini, const char* section)
@@ -732,10 +779,12 @@ struct alignas(4) Config_Stereo
 		ini.SetBoolValue(section, "StereoDrawBackground", StereoDrawBackground);
 		ini.SetLongValue(section, "StereoFrameSkip", StereoFrameSkip);
 		ini.SetLongValue(section, "StereoDownscaleFactor", StereoDownscaleFactor);
+
 		ini.SetBoolValue(section, "StereoUseDisparityTemporalFiltering", StereoUseDisparityTemporalFiltering);
+		ini.SetBoolValue(section, "StereoDisparityTemporalFiltering_UseOFMotionVectors", StereoDisparityTemporalFiltering_UseOFMotionVectors);
 		ini.SetDoubleValue(section, "StereoDisparityTemporalFilteringStrength", StereoDisparityTemporalFilteringStrength);
-		ini.SetDoubleValue(section, "StereoDisparityTemporalFilteringDistance", StereoDisparityTemporalFilteringDistance);
-		ini.SetLongValue(section, "StereoDepthMapScale", StereoDepthMapScale);
+		ini.SetDoubleValue(section, "StereoDisparityTemporalFilteringMaxBlendDistance", StereoDisparityTemporalFilteringMaxBlendDistance);
+		ini.SetLongValue(section, "StereoDisparityTemporalFilteringDecayBuffer", StereoDisparityTemporalFilteringDecayBuffer);
 
 		ini.SetBoolValue(section, "StereoDisparityBothEyes", StereoDisparityBothEyes);
 		ini.SetBoolValue(section, "StereoCutoutEnabled", StereoCutoutEnabled);
@@ -744,15 +793,14 @@ struct alignas(4) Config_Stereo
 		ini.SetLongValue(section, "StereoDisparityFilterWidth", StereoDisparityFilterWidth);
 		ini.SetDoubleValue(section, "StereoDisparityFilterConfidenceCutout", StereoDisparityFilterConfidenceCutout);
 		ini.SetDoubleValue(section, "StereoCutoutFilterWidth", StereoCutoutFilterWidth);
-		ini.SetDoubleValue(section, "StereoCutoutCombineFactor", StereoCutoutCombineFactor);
-		ini.SetDoubleValue(section, "StereoCutoutSecondaryCameraWeight", StereoCutoutSecondaryCameraWeight);
 
 		ini.SetDoubleValue(section, "StereoDepthContourStrength", StereoDepthContourStrength);
 		ini.SetDoubleValue(section, "StereoDepthContourThreshold", StereoDepthContourThreshold);
 
-		ini.SetDoubleValue(section, "StereoDepthFullscreenContourStrength", StereoDepthFullscreenContourStrength);
-		ini.SetDoubleValue(section, "StereoDepthFullscreenContourThreshold", StereoDepthFullscreenContourThreshold);
-		ini.SetLongValue(section, "StereoDepthFullscreenContourFilterWidth", StereoDepthFullscreenContourFilterWidth);
+		ini.SetDoubleValue(section, "StereoOcclusionSampleOffsetFactor", StereoOcclusionSampleOffsetFactor);
+		ini.SetLongValue(section, "StereoOcclusionSampleOffsetBorderShift", StereoOcclusionSampleOffsetBorderShift);
+
+		ini.SetLongValue(section, "StereoEstimationMode", StereoEstimationMode);
 
 		ini.SetLongValue(section, "StereoBlockSize", StereoBlockSize);
 		ini.SetLongValue(section, "StereoMinDisparity", StereoMinDisparity);
@@ -771,12 +819,25 @@ struct alignas(4) Config_Stereo
 		ini.SetDoubleValue(section, "StereoFilteringWLS_Sigma", StereoFilteringWLS_Sigma);
 		ini.SetDoubleValue(section, "StereoFilteringWLS_ConfidenceRadius", StereoFilteringWLS_ConfidenceRadius);
 
+		ini.SetBoolValue(section, "StereoFilteringEdgeEnhance_Enable", StereoFilteringEdgeEnhance_Enable);
+		ini.SetLongValue(section, "StereoFilteringEdgeEnhance_SearchDistance", StereoFilteringEdgeEnhance_SearchDistance);
+		ini.SetDoubleValue(section, "StereoFilteringEdgeEnhance_DisparityTreshold", StereoFilteringEdgeEnhance_DisparityTreshold);
+		ini.SetDoubleValue(section, "StereoFilteringEdgeEnhance_LumaTreshold", StereoFilteringEdgeEnhance_LumaTreshold);
+		ini.SetDoubleValue(section, "StereoFilteringEdgeEnhance_ChromaTreshold", StereoFilteringEdgeEnhance_ChromaTreshold);
+
 		ini.SetBoolValue(section, "StereoFilteringBilateral_Enable", StereoFilteringBilateral_Enable);
 		ini.SetLongValue(section, "StereoFilteringBilateral_Distance", StereoFilteringBilateral_Distance);
 		ini.SetLongValue(section, "StereoFilteringBilateral_OutputScale", StereoFilteringBilateral_OutputScale);
 		ini.SetDoubleValue(section, "StereoFilteringBilateral_DispCutoff", StereoFilteringBilateral_DispCutoff);
 		ini.SetDoubleValue(section, "StereoFilteringBilateral_SigmaSpace", StereoFilteringBilateral_SigmaSpace);
 		ini.SetDoubleValue(section, "StereoFilteringBilateral_SigmaLuma", StereoFilteringBilateral_SigmaLuma);
+		ini.SetDoubleValue(section, "StereoFilteringBilateral_SigmaChroma", StereoFilteringBilateral_SigmaChroma);
+		ini.SetDoubleValue(section, "StereoFilteringBilateral_JointInfluence", StereoFilteringBilateral_JointInfluence);
+
+		ini.SetBoolValue(section, "StereoFilteringPostBilateral_Enable", StereoFilteringPostBilateral_Enable);
+		ini.SetLongValue(section, "StereoFilteringPostBilateral_Distance", StereoFilteringPostBilateral_Distance);
+		ini.SetDoubleValue(section, "StereoFilteringPostBilateral_SigmaSpace", StereoFilteringPostBilateral_SigmaSpace);
+		ini.SetDoubleValue(section, "StereoFilteringPostBilateral_SigmaDepth", StereoFilteringPostBilateral_SigmaDepth);
 	}
 };
 

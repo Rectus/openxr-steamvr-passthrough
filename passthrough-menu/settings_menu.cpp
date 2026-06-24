@@ -955,15 +955,15 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 
 			IMGUI_BIG_SPACING;
 
-			bool bAllowDepth = mainConfig.ProjectionMode == Projection_StereoReconstruction;
+			bool bUseStereo = mainConfig.ProjectionMode == Projection_StereoReconstruction;
 
-			BeginSoftDisabled(!depthConfig.DepthReadFromApplication || !bAllowDepth);
+			BeginSoftDisabled(!depthConfig.DepthReadFromApplication || !bUseStereo);
 			ImGui::Checkbox("Force Depth Composition", &depthConfig.DepthForceComposition);
-			EndSoftDisabled(!depthConfig.DepthReadFromApplication || !bAllowDepth);
+			EndSoftDisabled(!depthConfig.DepthReadFromApplication || !bUseStereo);
 
-			BeginSoftDisabled(!bAllowDepth);
+			BeginSoftDisabled(!bUseStereo);
 			ImGui::Checkbox("Force Depth Range Testing", &depthConfig.DepthForceRangeTest);
-			EndSoftDisabled(!bAllowDepth);
+			EndSoftDisabled(!bUseStereo);
 
 			ImGui::EndGroup();
 
@@ -993,6 +993,15 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 			IMGUI_BIG_SPACING;
 
 			ImGui::Checkbox("Enable Temporal Filter", &mainConfig.EnableTemporalFiltering);
+
+			BeginSoftDisabled(!bUseStereo);
+			ImGui::Checkbox("Composite Stereo Cameras", &mainConfig.CompositeStereoCameras);
+			EndSoftDisabled(!bUseStereo);
+
+			BeginSoftDisabled(!bUseStereo || !mainConfig.CompositeStereoCameras);
+			ImGui::Checkbox("Blend Stereo Cameras", &mainConfig.BlendStereoCameras);
+			EndSoftDisabled(!bUseStereo || !mainConfig.CompositeStereoCameras);
+
 
 			ImGui::EndGroup();
 
@@ -1093,6 +1102,24 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 
 				ImGui::Checkbox("Enable Temporal Filter", &mainConfig.EnableTemporalFiltering);
 				TextDescriptionSpaced("Improves image quality by removing noise and flickering, and sharpening it. Possibly slightly increases image resolution. Expensive on the GPU.");
+
+				bool bUseStereo = mainConfig.ProjectionMode == Projection_StereoReconstruction;
+
+				BeginSoftDisabled(!bUseStereo);
+				ImGui::Checkbox("Composite Stereo Cameras", &mainConfig.CompositeStereoCameras);
+				TextDescriptionSpaced("Draws the opposite side camera in areas that not visible to the nearest camera.");
+				EndSoftDisabled(!bUseStereo);
+
+				BeginSoftDisabled(!bUseStereo || !mainConfig.CompositeStereoCameras);
+				ImGui::Checkbox("Blend Stereo Cameras", &mainConfig.BlendStereoCameras);
+				TextDescriptionSpaced("Blends between both cameras when both have good visibility. Requires very good calibration to not be blurry.");
+				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+				bImmediateUpdate |= ScrollableSlider("Camera Blend Factor", &mainConfig.StereoBlendCameraFactor, 0.0f, 1.0f, "%.2f", 0.01f);
+				bImmediateUpdate |= ScrollableSlider("Camera Blend Exponent", &mainConfig.StereoBlendExponent, 1.0f, 10.0f, "%.1f", 0.1f);
+				ImGui::PopItemWidth();
+				EndSoftDisabled(!bUseStereo || !mainConfig.CompositeStereoCameras);
+
+				IMGUI_BIG_SPACING;
 
 				if (TreeNodePersistent("Advanced###AdvancedImageControls"))
 				{
@@ -1451,8 +1478,8 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				TextDescription("Force passthrough to only render in a certain depth range.");
 
 				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-				bImmediateUpdate |= ScrollableSlider("Depth Range Min", &depthConfig.DepthForceRangeTestMin, 0.0f, 10.0f, "%.1f", 0.1f);
-				bImmediateUpdate |= ScrollableSlider("Depth Range Max", &depthConfig.DepthForceRangeTestMax, 0.0f, 10.0f, "%.1f", 0.1f);
+				bImmediateUpdate |= ScrollableSlider("Depth Range Min", &depthConfig.DepthForceRangeTestMin, 0.0f, 10.0f, "%.2f", 0.01f);
+				bImmediateUpdate |= ScrollableSlider("Depth Range Max", &depthConfig.DepthForceRangeTestMax, 0.0f, 10.0f, "%.2f", 0.01f);
 				ImGui::PopItemWidth();
 
 				IMGUI_BIG_SPACING;
@@ -1885,13 +1912,8 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 
 		if (CollapsingHeaderPersistent("SteamVR Camera Configuration"))
 		{
-			ImGui::Checkbox("Use OpenVR Block Queue Interface for Depth Frames", &cameraConfig.OpenVR_UseBlockQueueForDepth);
-			TextDescription("Uses a lower latency interface for depth calculation. Disable if there are block queue related errors in the log.");
-
-			BeginSoftDisabled(!cameraConfig.OpenVR_UseBlockQueueForDepth);
-			ImGui::Checkbox("Use OpenVR Block Queue Interface for Camera Frames", &cameraConfig.OpenVR_UseBlockQueueForColor);
-			TextDescription("Uses a lower latency interface for color frames. Disable if there are block queue related errors in the log.");
-			EndSoftDisabled(!cameraConfig.OpenVR_UseBlockQueueForDepth);
+			ImGui::Checkbox("Use OpenVR Block Queue Interface", &cameraConfig.OpenVR_UseBlockQueue);
+			TextDescription("Uses a lower latency interface for retriving camera frames. Disable if there are block queue related errors in the log.");
 
 			IMGUI_BIG_SPACING;
 
@@ -2215,15 +2237,42 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 			ImGui::Checkbox("Use Projection Temporal Filtering", &stereoCustomConfig.StereoUseDisparityTemporalFiltering);
 			TextDescription("Smoothes out and improves quality of the projection depth.");
 
+			ImGui::Checkbox("Use Motion Vectors for Temporal Filtering", &stereoCustomConfig.StereoDisparityTemporalFiltering_UseOFMotionVectors);
+			TextDescription("Allows temporal filtering of moving objects. Requires Nvidia GPU with optical flow support.");
+
 			IMGUI_BIG_SPACING;
 
-			ImGui::Text("Disparity Filtering");
+			ImGui::Text("Filtering");
 
 			ImGui::Checkbox("Weighted Least Squares(CPU)###FiltWLS", &stereoCustomConfig.StereoFilteringWLS_Enable);
 			TextDescription("CPU-side high quality filter. Takes up much CPU time but produces generally good results.");
 
+			ImGui::Checkbox("Edge Enhancement(GPU)###FiltEdgeEnhance", &stereoCustomConfig.StereoFilteringEdgeEnhance_Enable);
+			TextDescription("Uses the camera frame to refine close edges.");
+
+			ImGui::Checkbox("Hole Filling(GPU)###FiltHoleFilling", &stereoCustomConfig.StereoFillHoles);
+			TextDescription("Fills in invalid depth values.");
+
 			ImGui::Checkbox("Joint Bilateral Filter(GPU)###FiltBilateral", &stereoCustomConfig.StereoFilteringBilateral_Enable);
-			TextDescription("GPU-side filtering. Fast, but not as good as the CPU fliter. Can also smooth out noise.");
+			TextDescription("Additional GPU-side filtering. Can also upscale the depth map.");
+
+			ImGui::Checkbox("Last-Step Bilateral Filter(GPU)###FiltPostBilateral", &stereoCustomConfig.StereoFilteringPostBilateral_Enable);
+			TextDescription("Filtering applied after camera and temporal composition. Removes artifacts and smoothes the output.");
+
+			IMGUI_BIG_SPACING;
+
+			ImGui::BeginGroup();
+			ImGui::Text("Stereo Matching Mode");
+			if (ImGui::RadioButton("SGBM (CPU)", stereoCustomConfig.StereoEstimationMode == StereoEstimation_SGBM))
+			{
+				stereoCustomConfig.StereoEstimationMode = StereoEstimation_SGBM;
+			}
+			if (ImGui::RadioButton("Optical Flow (GPU) (Experimental)", stereoCustomConfig.StereoEstimationMode == StereoEstimation_OpticalFlow))
+			{
+				stereoCustomConfig.StereoEstimationMode = StereoEstimation_OpticalFlow;
+			}
+			TextDescription("Optical flow requires Nvidia GPU with optical flow support.");
+			ImGui::EndGroup();
 
 			IMGUI_BIG_SPACING;
 		}
@@ -2251,23 +2300,20 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ImGui::Checkbox("Use Hexagon Grid Mesh", &stereoCustomConfig.StereoUseHexagonGridMesh);
 				TextDescription("Mesh with smoother corners for less artifacting. May introduce warping.");
 
-				ImGui::Checkbox("Fill Holes", &stereoCustomConfig.StereoFillHoles);
-				TextDescription("Fills in invalid depth values from neighboring areas.");
-
 				ImGui::Checkbox("Draw Background", &stereoCustomConfig.StereoDrawBackground);
 				TextDescription("Extra pass to render a cylinder mesh behind the stereo mesh.");
 
 				IMGUI_BIG_SPACING;
 
-
+				
 				BeginSoftDisabled(!stereoCustomConfig.StereoFillHoles);
 				ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
 				ScrollableSliderInt("Hole Filling Iterations", &stereoCustomConfig.StereoFillHolesIterations, 1, 15, "%d", 1);
 				EndSoftDisabled(!stereoCustomConfig.StereoFillHoles);
 
-				ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+				/*ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
 				ScrollableSliderInt("Depth Map Scale", &stereoCustomConfig.StereoDepthMapScale, 1, 4, "%d", 1);
-				TextDescriptionSpaced("Scale of generated depth maps releative to the processed disparity maps.");
+				TextDescriptionSpaced("Scale of generated depth maps releative to the processed disparity maps.");*/
 
 				ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
 				ScrollableSlider("Disparity Smoothing Confidence Cutout", &stereoCustomConfig.StereoDisparityFilterConfidenceCutout, 0.0f, 1.0f, "%.2f", 0.01f);
@@ -2277,16 +2323,31 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ImGui::TreePop();
 			}
 
+			
+			if (TreeNodePersistent("Edge Enhancement###StereoAdvSettingsEdgeEnh", ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				BeginSoftDisabled(!stereoCustomConfig.StereoFilteringEdgeEnhance_Enable);
+				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+				ScrollableSliderInt("Edge Enhancement Search Distance", &stereoCustomConfig.StereoFilteringEdgeEnhance_SearchDistance, 1, 15, "%d", 1);
+				ScrollableSlider("Edge Enhancement Disparity Treshold", &stereoCustomConfig.StereoFilteringEdgeEnhance_DisparityTreshold, 0.0f, 1.0f, "%.2f", 0.01f);
+				ScrollableSlider("Edge Enhancement Luma Treshold", &stereoCustomConfig.StereoFilteringEdgeEnhance_LumaTreshold, 0.0f, 1.0f, "%.2f", 0.01f);
+				ScrollableSlider("Edge Enhancement Chroma Treshold", &stereoCustomConfig.StereoFilteringEdgeEnhance_ChromaTreshold, 0.0f, 1.0f, "%.2f", 0.01f);
+				EndSoftDisabled(!stereoCustomConfig.StereoFilteringEdgeEnhance_Enable);
+				ImGui::PopItemWidth();
+
+				IMGUI_BIG_SPACING;
+				ImGui::TreePop();
+			}
+
+
 			if (TreeNodePersistent("Camera Composition###StereoAdvSettingsComp", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+				
 				BeginSoftDisabled(!stereoCustomConfig.StereoCutoutEnabled);
+				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
 				ScrollableSlider("Composition Cutout Factor", &stereoCustomConfig.StereoCutoutFactor, 0.0f, 3.0f, "%.2f", 0.01f);
 				ScrollableSlider("Composition Cutout Offset", &stereoCustomConfig.StereoCutoutOffset, 0.0f, 2.0f, "%.2f", 0.01f);
 				ScrollableSlider("Composition Cutout Filter Distance", &stereoCustomConfig.StereoCutoutFilterWidth, 0.1f, 2.0f, "%.1f", 0.1f);
-				ScrollableSlider("Composition Combine Factor", &stereoCustomConfig.StereoCutoutCombineFactor, 0.0f, 1.0f, "%.1f", 0.1f);
-				TextDescription("Merges pixels from both cameras where both have good confidence.");
-				ScrollableSlider("Composition Cutout Secondary Camera Weight", &stereoCustomConfig.StereoCutoutSecondaryCameraWeight, 0.0f, 1.0f, "%.1f", 0.1f);
 				EndSoftDisabled(!stereoCustomConfig.StereoCutoutEnabled);
 
 				ImGui::PopItemWidth();
@@ -2310,17 +2371,16 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ImGui::TreePop();
 			}
 
-			if (TreeNodePersistent("Fullscreen Contour###StereoAdvSettingsContour", ImGuiTreeNodeFlags_DefaultOpen))
+			if (TreeNodePersistent("Occlusion Pixel Offset###StereoAdvSettingsOcclusionOffset", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				TextDescription("Detects edges in the depth map and moves pixels toward the front or back to provide sharp contours.\nThis reduces interpolation artifacts from low resolution depth maps.");
+				TextDescription("Controls for how filling in pixels in occluded areas works.");
 
 				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-				ScrollableSlider("Fullscreen Contour Filter Strength", &stereoCustomConfig.StereoDepthFullscreenContourStrength, 0.0f, 2.0f, "%.2f", 0.01f);
-				TextDescription("How far the depth is adjusted. Set to 0 to disable feature.");
-				ScrollableSlider("Fullscreen Contour Filter Theshold", &stereoCustomConfig.StereoDepthFullscreenContourThreshold, 0.0f, 1.0f, "%.2f", 0.01f);
-				TextDescription("Depth treshold to trigger filtering.");
-				ScrollableSliderInt("Fullscreen Contour Filter Width", &stereoCustomConfig.StereoDepthFullscreenContourFilterWidth, 0, 5, "%d", 1);
-				TextDescription("Adds Gaussian filtering to smooth out depth map pixles.\nProduces a smoother contour. Set to 0 to not use.");
+				ScrollableSlider("Sample Offset Factor", &stereoCustomConfig.StereoOcclusionSampleOffsetFactor, 0.0f, 2.0f, "%.1f", 0.1f);
+				TextDescription("Factor for camera sampling offset. Values around 1 will smear the border pixels, while larger values will mirror the background.");
+				
+				ScrollableSliderInt("Sample Offset Border Shift", &stereoCustomConfig.StereoOcclusionSampleOffsetBorderShift, 0, 8, "%d", 1);
+				TextDescription("Number of additional pixels to shift the sampling by. Helps against sampling foreground pixels.");
 
 				ImGui::PopItemWidth();
 
@@ -2332,8 +2392,9 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 			{
 				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
 				BeginSoftDisabled(!stereoCustomConfig.StereoUseDisparityTemporalFiltering);
-				ScrollableSlider("Projection Temporal Filtering Strength", &stereoCustomConfig.StereoDisparityTemporalFilteringStrength, 0.0f, 1.0f, "%.2f", 0.01f);
-				ScrollableSlider("Projection Temporal Filtering Cutout Factor", &stereoCustomConfig.StereoDisparityTemporalFilteringDistance, 0.1f, 10.0f, "%.1f", 0.1f);
+				ScrollableSlider("Temporal Filtering Strength", &stereoCustomConfig.StereoDisparityTemporalFilteringStrength, 0.0f, 1.0f, "%.2f", 0.01f);
+				ScrollableSlider("Temporal Filtering Maximum Blend Distance", &stereoCustomConfig.StereoDisparityTemporalFilteringMaxBlendDistance, 0.0f, 1.0f, "%.3f", 0.001f);
+				ScrollableSliderInt("Temporal Filtering Decay Buffer Frames", &stereoCustomConfig.StereoDisparityTemporalFilteringDecayBuffer, 0, 6, "%d", 1);
 				EndSoftDisabled(!stereoCustomConfig.StereoUseDisparityTemporalFiltering);
 				ImGui::PopItemWidth();
 
@@ -2341,7 +2402,39 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ImGui::TreePop();
 			}
 
-			if (TreeNodePersistent("Block Matching", ImGuiTreeNodeFlags_DefaultOpen))
+			IMGUI_BIG_SPACING;
+
+			if (TreeNodePersistent("Bilateral Filtering", ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+				BeginSoftDisabled(!stereoCustomConfig.StereoFilteringBilateral_Enable);
+				ScrollableSliderInt("Bilateral Output Scale", &stereoCustomConfig.StereoFilteringBilateral_OutputScale, 1, 4, "%d", 1);
+				ScrollableSliderInt("Bilateral Distance", &stereoCustomConfig.StereoFilteringBilateral_Distance, 2, 10, "%d", 1);
+				ScrollableSlider("Bilateral Disparity Cutoff", &stereoCustomConfig.StereoFilteringBilateral_DispCutoff, 0.0f, 1.0f, "%.2f", 0.01f);
+				ScrollableSlider("Bilateral Sigma Space", &stereoCustomConfig.StereoFilteringBilateral_SigmaSpace, 1.0f, 20.0f, "%.2f", 1.0f);
+				ScrollableSlider("Bilateral Sigma Luma", &stereoCustomConfig.StereoFilteringBilateral_SigmaLuma, 0.001f, 0.030f, "%.3f", 0.001f);
+				ScrollableSlider("Bilateral Sigma Chroma", &stereoCustomConfig.StereoFilteringBilateral_SigmaChroma, 0.001f, 0.030f, "%.3f", 0.001f);
+				ScrollableSlider("Bilateral Joint Color Influence", &stereoCustomConfig.StereoFilteringBilateral_JointInfluence, 0.0f, 1.0f, "%.1f", 0.1f);
+
+				EndSoftDisabled(!stereoCustomConfig.StereoFilteringBilateral_Enable);
+
+				IMGUI_BIG_SPACING;
+
+				BeginSoftDisabled(!stereoCustomConfig.StereoFilteringPostBilateral_Enable);
+				ScrollableSliderInt("Last-Step Bilateral Distance", &stereoCustomConfig.StereoFilteringPostBilateral_Distance, 1, 5, "%d", 1);
+				ScrollableSlider("Last-Step Bilateral Sigma Space", &stereoCustomConfig.StereoFilteringPostBilateral_SigmaSpace, 1.0f, 20.0f, "%.2f", 1.0f);
+				ScrollableSlider("Last-Step Bilateral Sigma Depth", &stereoCustomConfig.StereoFilteringPostBilateral_SigmaDepth, 0.01f, 1.0f, "%.2f", 0.01f);
+
+				EndSoftDisabled(!stereoCustomConfig.StereoFilteringPostBilateral_Enable);
+				ImGui::PopItemWidth();
+
+				IMGUI_BIG_SPACING;
+				ImGui::TreePop();
+			}
+
+			IMGUI_BIG_SPACING;
+
+			if (TreeNodePersistent("Stereo Matching", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				ImGui::Spacing();
 
@@ -2354,6 +2447,9 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ImGui::Checkbox("Rectification Filtering", &stereoCustomConfig.StereoRectificationFiltering);
 				TextDescriptionSpaced("Applies linear filtering before stereo processing.");
 
+				IMGUI_BIG_SPACING;
+
+				BeginSoftDisabled(stereoCustomConfig.StereoEstimationMode != StereoEstimation_SGBM);
 				ImGui::BeginGroup();
 				ImGui::Text("SGBM Algorithm");
 				if (ImGui::RadioButton("Single Pass: 3 Samples", stereoCustomConfig.StereoSGBM_Mode == StereoMode_SGBM3Way))
@@ -2395,12 +2491,13 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 				ScrollableSliderInt("SGBM SpeckleWindowSize", &stereoCustomConfig.StereoSGBM_SpeckleWindowSize, 0, 300, "%d", 10);
 				ScrollableSliderInt("SGBM SpeckleRange", &stereoCustomConfig.StereoSGBM_SpeckleRange, 1, 8, "%d", 1);
 				ImGui::PopItemWidth();
+				EndSoftDisabled(stereoCustomConfig.StereoEstimationMode != StereoEstimation_SGBM);
 
 				IMGUI_BIG_SPACING;
 				ImGui::TreePop();
 			}
 
-			if (TreeNodePersistent("Disparity Filtering", ImGuiTreeNodeFlags_DefaultOpen))
+			if (TreeNodePersistent("WLS Disparity Filtering", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				BeginSoftDisabled(!stereoCustomConfig.StereoFilteringWLS_Enable);
 				ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
@@ -2411,14 +2508,6 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 
 				IMGUI_BIG_SPACING;
 
-				BeginSoftDisabled(!stereoCustomConfig.StereoFilteringBilateral_Enable);
-				ScrollableSliderInt("Bilateral Output Scale", &stereoCustomConfig.StereoFilteringBilateral_OutputScale, 1, 4, "%d", 1);
-				ScrollableSliderInt("Bilateral Distance", &stereoCustomConfig.StereoFilteringBilateral_Distance, 1, 10, "%d", 1);
-				ScrollableSlider("Bilateral Disparity Cutoff", &stereoCustomConfig.StereoFilteringBilateral_DispCutoff, 0.0f, 1.0f, "%.2f", 0.01f);
-				ScrollableSlider("Bilateral Sigma Space", &stereoCustomConfig.StereoFilteringBilateral_SigmaSpace, 1.0f, 20.0f, "%.2f", 1.0f);
-				ScrollableSlider("Bilateral Sigma Luma", &stereoCustomConfig.StereoFilteringBilateral_SigmaLuma, 0.001f, 0.030f, "%.3f", 0.001f);
-
-				EndSoftDisabled(!stereoCustomConfig.StereoFilteringBilateral_Enable);
 				ImGui::PopItemWidth();
 
 				ImGui::TreePop();
@@ -2506,6 +2595,14 @@ if (bIsActiveTab) { ImGui::PopStyleColor(1); bIsActiveTab = false; }
 			if (ImGui::RadioButton("Disparity Filtering", mainConfig.DebugOverlay == DebugOverlay_DiscontinuityFiltering))
 			{
 				mainConfig.DebugOverlay = DebugOverlay_DiscontinuityFiltering;
+			}
+			if (ImGui::RadioButton("Camera Pixel Offset", mainConfig.DebugOverlay == DebugOverlay_CameraPixelOffset))
+			{
+				mainConfig.DebugOverlay = DebugOverlay_CameraPixelOffset;
+			}
+			if (ImGui::RadioButton("Motion Vectors", mainConfig.DebugOverlay == DebugOverlay_MotionVectors))
+			{
+				mainConfig.DebugOverlay = DebugOverlay_MotionVectors;
 			}
 			ImGui::EndGroup();
 

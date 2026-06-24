@@ -14,16 +14,20 @@ VS_OUTPUT main(float3 inPosition : POSITION, uint vertexID : SV_VertexID)
     worldProjectionPos.y *= max(g_projectionDistance * 2.0, g_projectionOriginWorld.y + g_projectionDistance - heightOffset);
     worldProjectionPos.y += min(heightOffset, g_projectionOriginWorld.y - 0.1);
     
-    float4 cameraClipSpacePos = mul((g_disparityUVBounds.x < 0.5) ? g_worldToCameraFrameProjectionLeft : g_worldToCameraFrameProjectionRight, worldProjectionPos);
+    float4 cameraUVs = mul((g_depthUVBounds.x < 0.5) ? g_worldToCameraFrameProjectionUVNormLeft : g_worldToCameraFrameProjectionUVNormRight, worldProjectionPos);
 
-    output.cameraReprojectedPos = cameraClipSpacePos;
+    output.cameraReprojectedUVs = cameraUVs;
+    output.crossCameraReprojectedUVs = cameraUVs;
     output.prevCameraFrameScreenPos = mul(g_prevCameraFrame_WorldToHMDProjection, worldProjectionPos);
     output.prevHMDFrameScreenPos = mul(g_prevHMDFrame_WorldToHMDProjection, worldProjectionPos);	
     output.position = mul(g_worldToHMDProjection, worldProjectionPos);   
     output.screenPos = output.position; 
     
 	output.projectionConfidence = 1.0;
-    output.cameraBlendConfidence = 1.0;
+	output.cameraSelect = 0.0;
+    output.cameraBlendFactor = 0.0;
+    output.cameraSampleOffset = 0.0;
+    output.motionVectors = 0.0;
 	
 #ifdef VULKAN
 	output.position.z *= 0.1; // Vulkan is currently fucky with depth.

@@ -25,7 +25,8 @@ public:
 	void Deinit();
 	bool Init(VkDevice device, VkPhysicalDevice physDevice, uint32_t queueFamilyIndex, uint32_t queueIndex, bool bRenderDocEnabled);
 	bool CreatePipeline();
-	bool CopyAndDecodeCameraFrame(std::shared_ptr<CameraCPUFrame> inFrame, VulkanTexture& rawTexture, VulkanTexture& sharedTexture);
+	void QueueCopyUVDistortionParamters(UVDistortionParameters* distParams, VulkanTexture* distTexture);
+	bool CopyAndDecodeCameraFrame(std::shared_ptr<CameraFrame> frame, VulkanTexture& rawTexture, VulkanTexture& decodedTexture, VulkanTexture& sharedTexture);
 
 private:
 
@@ -62,5 +63,8 @@ private:
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	ConversionSpecializationConstants m_specConstants{};
+
+	VulkanTexture* m_tempDistortionTexture = nullptr;
+	UVDistortionParameters* m_tempDisortionParams = nullptr;
 };
 

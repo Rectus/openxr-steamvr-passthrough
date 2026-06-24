@@ -6,6 +6,20 @@
 
 #define NEAR_PROJECTION_DISTANCE 0.05f
 
+
+enum ETextureAccessFlags : uint32_t
+{
+	TextureAccess_None = 0,
+	TextureAccess_Read = 1,
+	TextureAccess_Write = 2,
+	TextureAccess_External = 4,
+};
+
+constexpr ETextureAccessFlags operator|(ETextureAccessFlags a, ETextureAccessFlags b)
+{
+	return static_cast<ETextureAccessFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
 struct ExtensionData
 {
 	bool bAndroidPassthroughStateExtensionEnabled = false;
@@ -39,109 +53,72 @@ struct RenderModel
 };
 
 
-struct ProjectedView
+struct ProjectedViewNDC
 {
-	XrMatrix4x4f WorldToProjection{};
+	XrMatrix4x4f WorldToProjectionNDC{};
 	XrMatrix4x4f ViewToWorld{};
 };
 
-
-struct CameraGPUFrame
+struct ProjectedViewUVNorm
 {
-	CameraGPUFrame()
-		: FrameTextureResource(nullptr)
-		, FrameSize{ 0, 0 }
-		, FrameSequence(0)
-		, FrameExposureTimestamp(0)
-		, CameraLeft()
-		, CameraRight()
-		, FrameLayout(FrameLayout_Mono)
-		, bIsValid(false)
-		, bColorsPreadjusted(false)
-		, bisRectifiedFrame(false)
-	{
-	}
-
-	void* FrameTextureResource;
-	VkExtent2D FrameSize;
-	uint32_t FrameSequence;
-	uint64_t FrameExposureTimestamp;
-	ProjectedView CameraLeft;
-	ProjectedView CameraRight;
-	EStereoFrameLayout FrameLayout;
-	bool bIsValid;
-	bool bColorsPreadjusted;
-	bool bisRectifiedFrame;
+	XrMatrix4x4f WorldToProjectionUVNorm{};
+	XrMatrix4x4f ViewToWorld{};
 };
 
-struct CameraCPUFrame
+struct CameraFrame
 {
-	CameraCPUFrame()
-		: CameraViewToWorldLeft()
-		, CameraViewToWorldRight()
-		, RawFrameFormat(FrameFormat_Unknown)
-		, RawFrameDataBytes(0)
-		, RawFrameSize{ 0, 0 }
-		, FrameSize{ 0, 0 }
-		, FrameSequence(0)
-		, FrameExposureTimestamp(0)
-		, FrameLayout(FrameLayout_Mono)
-		, bIsValid(false)
-		, bIsRaw(false)
-	{
-	}
+	ProjectedViewUVNorm CameraLeft{};
+	ProjectedViewUVNorm CameraRight{};
+	XrMatrix4x4f HeadToWorld{};
+	VkExtent2D FrameSize{ 0, 0 };
+	uint32_t FrameSequence = 0;
+	uint64_t FrameExposureTimestamp = 0;
+	EStereoFrameLayout FrameLayout = FrameLayout_Mono;
 
+	bool bHasValidGPUFrame = false;
+	void* GPUFrameSharedTexture = nullptr;
+	int GPUFrameTextureIndex = -1;
+	bool bIsGPUColorsPreadjusted = false;
+	bool bIsGPURectifiedFrame = false;
 
-	std::shared_ptr<std::vector<uint8_t>> FrameBuffer;
-	XrMatrix4x4f CameraViewToWorldLeft;
-	XrMatrix4x4f CameraViewToWorldRight;
+	bool bHasValidCPUFrame = false;
+	std::shared_ptr<std::vector<uint8_t>> CPUFrameBuffer{};
 	
-	ECameraFrameFormat RawFrameFormat;
-	int32_t RawFrameDataBytes;
-	VkExtent2D RawFrameSize;
-
-	VkExtent2D FrameSize;
-	uint32_t FrameSequence;
-	uint64_t FrameExposureTimestamp;
-	EStereoFrameLayout FrameLayout;
-	bool bIsValid;
-	bool bIsRaw;
+	bool bCPUFrameIsRaw = false;
+	ECameraFrameFormat RawCPUFrameFormat = FrameFormat_Unknown;
+	int32_t RawCPUFrameDataBytes = 0;
+	VkExtent2D RawCPUFrameSize{ 0, 0 };
 };
 
 struct DepthFrame
 {
-	DepthFrame()
-		: DisparityViewToWorldLeft()
-		, DisparityViewToWorldRight()
-		, DisparityToDepth()
-		, InputDisparityTextureSize{ 0, 0 }
-		, OutputDisparityTextureSize{ 0, 0 }
-		, CameraFrameTextureSize{ 0, 0 }
-		, DisparityDownscaleFactor(0.0f)
-		, FrameSequence(0)
-		, FrameExposureTimestamp(0)
-		, MinDisparity(0.0f)
-		, MaxDisparity(0.0f)
-		, bIsValid(false)
-		, OutputDisparityMapNativeTexture(nullptr)
-		, DisparityTextureIndex(-1)
-	{
-	}
-
-	void* OutputDisparityMapNativeTexture;
-	int DisparityTextureIndex;
-	XrMatrix4x4f DisparityViewToWorldLeft;
-	XrMatrix4x4f DisparityViewToWorldRight;
-	XrMatrix4x4f DisparityToDepth;
-	VkExtent2D InputDisparityTextureSize;
-	VkExtent2D OutputDisparityTextureSize;
-	VkExtent2D CameraFrameTextureSize;
-	uint32_t FrameSequence;
-	uint64_t FrameExposureTimestamp;
-	float DisparityDownscaleFactor;
-	float MinDisparity;
-	float MaxDisparity;
-	bool bIsValid;
+	void* OutputDepthMapNativeTexture = nullptr;
+	void* OutputMotionVectorNativeTexture = nullptr;
+	int DepthTextureIndex = -1;
+	XrMatrix4x4f DisparityViewToWorldLeft{};
+	XrMatrix4x4f DisparityViewToWorldRight{};
+	XrMatrix4x4f DisparityToDepth{};
+	XrMatrix4x4f CameraToHMDViewLeft{};
+	XrMatrix4x4f CameraToHMDViewRight{};
+	XrMatrix4x4f HMDViewToProjectionNDCLeft{};
+	XrMatrix4x4f HMDViewToProjectionNDCRight{};
+	XrMatrix4x4f HMDProjectionNDCToWorldLeft{};
+	XrMatrix4x4f HMDProjectionNDCToWorldRight{};
+	// These only apply positional reprojection, not temporal.
+	XrMatrix4x4f CameraProjectionUVNormToHMDProjectionUVNormLeft{};
+	XrMatrix4x4f CameraProjectionUVNormToHMDProjectionUVNormRight{};
+	VkExtent2D InputDisparityTextureSize{ 0, 0 };
+	VkExtent2D OutputDepthTextureSize{ 0, 0 };
+	VkExtent2D CameraFrameTextureSize{ 0, 0 };
+	uint32_t FrameSequence = 0;
+	uint64_t FrameExposureTimestamp = 0;
+	float PreviousFrameDeltaTSeconds = 0;
+	float DisparityDownscaleFactor = 0.0f;
+	int32_t MinDisparity = 0;
+	int32_t MaxDisparity = 0;
+	bool bRightEyeDisparityInverted = false;
+	bool bIsValid = false;
+	bool bCameraIPDGreaterThanHMD = true;
 };
 
 struct FBPassthroughLayerInstance
@@ -174,18 +151,18 @@ struct FrameRenderParameters
 	
 
 	// Current view to be rendered
-	ProjectedView HMDEyeLeft{};
-	ProjectedView HMDEyeRight{};
-	ProjectedView CameraLeft{};
-	ProjectedView CameraRight{};
+	ProjectedViewNDC HMDEyeLeft{};
+	ProjectedViewNDC HMDEyeRight{};
+	ProjectedViewUVNorm CameraLeft{};
+	ProjectedViewUVNorm CameraRight{};
 
 	// Relative to the previous rendered frame
-	ProjectedView PrevHMDFrame_HMDEyeLeft{};
-	ProjectedView PrevHMDFrame_HMDEyeRight{};
+	ProjectedViewNDC PrevHMDFrame_HMDEyeLeft{};
+	ProjectedViewNDC PrevHMDFrame_HMDEyeRight{};
 
 	// Relative to the last written history buffer
-	ProjectedView ColorHistory_HMDEyeLeft{};
-	ProjectedView ColorHistory_HMDEyeRight{};
+	ProjectedViewNDC ColorHistory_HMDEyeLeft{};
+	ProjectedViewNDC ColorHistory_HMDEyeRight{};
 
 	bool bIsFirstRenderOfCameraFrame = true;
 	bool bMirrorRender = false;
@@ -214,25 +191,17 @@ struct FrameRenderParameters
 
 struct UVDistortionParameters
 {
-	UVDistortionParameters()
-		: ReadWriteMutex()
-		, UVDistortionMapSize{0, 0}
-		, CameraProjectionLeft()
-		, CameraProjectionRight()
-		, RectifiedRotationLeft()
-		, RectifiedRotationRight()
-		, FovScale(-1.0f)
-	{
-	}
-
-	std::shared_mutex ReadWriteMutex;
-	std::shared_ptr<std::vector<float>> UVDistortionMap;
-	VkExtent2D UVDistortionMapSize;
-	XrMatrix4x4f CameraProjectionLeft;
-	XrMatrix4x4f CameraProjectionRight;
-	XrMatrix4x4f RectifiedRotationLeft;
-	XrMatrix4x4f RectifiedRotationRight;
-	float FovScale;
+	std::shared_mutex ReadWriteMutex{};
+	void* GPUDistortionMap = nullptr;
+	std::shared_ptr<std::vector<int16_t>> UVDistortionMap{};
+	VkExtent2D UVDistortionMapSize{ 0, 0 };
+	XrMatrix4x4f CameraProjectionNDCLeft{};
+	XrMatrix4x4f CameraProjectionNDCRight{};
+	XrMatrix4x4f CameraProjectionUVNormLeft{};
+	XrMatrix4x4f CameraProjectionUVNormRight{};
+	XrMatrix4x4f RectifiedRotationLeft{};
+	XrMatrix4x4f RectifiedRotationRight{};
+	float FovScale = -1.0f;
 };
 
 struct FBPassthroughInstance
@@ -257,8 +226,18 @@ struct VulkanTexture
 	HANDLE SharedHandle = INVALID_HANDLE_VALUE;
 	void* nativeTexture = NULL;
 
-	VkExtent2D Extent = { 0, 0 };
+	VkExtent3D Extent = { 0, 0, 0 };
 	bool bIsValid = false;
 	VkImageLayout Layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	ETextureAccessFlags AccessFlags = TextureAccess_None;
+	uint32_t CurrentQueueFamily = 0;
 	VkFormat Format = VK_FORMAT_UNDEFINED;
+	VkDescriptorImageInfo DescriptorInfo{};
+};
+
+struct VulkanStereoTexture : VulkanTexture
+{	
+	VkImageView LeftView = VK_NULL_HANDLE;
+	VkImageView RightView = VK_NULL_HANDLE;
+	VkDescriptorImageInfo StereoDescriptorInfo[2]{};
 };

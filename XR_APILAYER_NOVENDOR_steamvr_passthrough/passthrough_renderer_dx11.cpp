@@ -5,6 +5,7 @@
 #include <xr_linear.h>
 #include <dxgidebug.h>
 #include "renderutil.h"
+#include "perfutil.h"
 
 
 #include "shaders\fullscreen_quad_vs.h"
@@ -16,16 +17,12 @@
 #include "shaders\alpha_test_ps.h"
 #include "shaders\alpha_prepass_ps.h"
 #include "shaders\alpha_prepass_masked_ps.h"
-#include "shaders\alpha_prepass_masked_fullscreen_ps.h"
 #include "shaders\depth_write_ps.h"
-#include "shaders\depth_write_temporal_ps.h"
 #include "shaders\passthrough_ps.h"
 #include "shaders\passthrough_temporal_ps.h"
+#include "shaders\passthrough_stereo_composite_ps.h"
+#include "shaders\passthrough_stereo_composite_temporal_ps.h"
 #include "shaders\alpha_copy_masked_ps.h"
-#include "shaders\fullscreen_passthrough_ps.h"
-#include "shaders\fullscreen_passthrough_temporal_ps.h"
-#include "shaders\fullscreen_passthrough_composite_ps.h"
-#include "shaders\fullscreen_passthrough_composite_temporal_ps.h"
 #include "shaders\debug_alpha_to_color_ps.h"
 #include "shaders\debug_depth_to_color_ps.h"
 
@@ -66,8 +63,7 @@ void UploadTexture(ComPtr<ID3D11DeviceContext> deviceContext, ComPtr<ID3D11Textu
 PassthroughRendererDX11::PassthroughRendererDX11(ID3D11Device* device, std::shared_ptr<ConfigManager> configManager)
 	: m_d3dDevice(device)
 	, m_configManager(configManager)
-	, m_disparityMapWidth(0)
-	, m_fovScale(0.0f)
+	, m_depthMapWidth(0)
 	, m_selectedDebugTexture(DebugTexture_None)
 {
 	
@@ -78,8 +74,7 @@ PassthroughRendererDX11::PassthroughRendererDX11(ID3D11Device* device, std::shar
 bool PassthroughRendererDX11::InitRenderer()
 {
 	m_frameData.clear();
-	m_uvDistortionMap.Texture.Reset();
-	m_disparityMapWidth = 0;
+	m_depthMapWidth = 0;
 
 	if (FAILED(m_d3dDevice->QueryInterface(IID_PPV_ARGS(&m_d3dDevice1))))
 	{
@@ -132,6 +127,20 @@ bool PassthroughRendererDX11::InitRenderer()
 	}
 	SET_DXGI_DEBUGNAME(m_passthroughTemporalPS);
 
+	if (FAILED(m_d3dDevice->CreatePixelShader(g_PassthroughStereoCompositePS, sizeof(g_PassthroughStereoCompositePS), nullptr, &m_passthroughStereoCompositePS)))
+	{
+		g_logger->error("g_PassthroughStereoCompositePS creation failure.");
+		return false;
+	}
+	SET_DXGI_DEBUGNAME(m_passthroughStereoCompositePS);
+
+	if (FAILED(m_d3dDevice->CreatePixelShader(g_PassthroughStereoCompositeTemporalPS, sizeof(g_PassthroughStereoCompositeTemporalPS), nullptr, &m_passthroughStereoCompositeTemporalPS)))
+	{
+		g_logger->error("g_PassthroughStereoCompositeTemporalPS creation failure.");
+		return false;
+	}
+	SET_DXGI_DEBUGNAME(m_passthroughStereoCompositeTemporalPS);
+
 	if (FAILED(m_d3dDevice->CreatePixelShader(g_AlphaTestPS, sizeof(g_AlphaTestPS), nullptr, &m_alphaTestPS)))
 	{
 		g_logger->error("m_alphaTestPS creation failure!");
@@ -153,13 +162,6 @@ bool PassthroughRendererDX11::InitRenderer()
 	}
 	SET_DXGI_DEBUGNAME(m_maskedAlphaPrepassPS);
 
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_AlphaPrepassMaskedFullscreenPS, sizeof(g_AlphaPrepassMaskedFullscreenPS), nullptr, &m_maskedAlphaPrepassFullscreenPS)))
-	{
-		g_logger->error("g_AlphaPrepassMaskedFullscreenPS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_maskedAlphaPrepassFullscreenPS);
-
 	if (FAILED(m_d3dDevice->CreatePixelShader(g_AlphaCopyMaskedPS, sizeof(g_AlphaCopyMaskedPS), nullptr, &m_maskedAlphaCopyPS)))
 	{
 		g_logger->error("g_AlphaCopyMaskedPS creation failure!");
@@ -173,41 +175,6 @@ bool PassthroughRendererDX11::InitRenderer()
 		return false;
 	}
 	SET_DXGI_DEBUGNAME(m_depthWritePS);
-
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_depthWriteTemporalPS, sizeof(g_depthWriteTemporalPS), nullptr, &m_depthWriteTemporalPS)))
-	{
-		g_logger->error("g_depthWriteTemporalPS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_depthWriteTemporalPS);
-
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_FullscreenPassthroughPS, sizeof(g_FullscreenPassthroughPS), nullptr, &m_fullscreenPassthroughPS)))
-	{
-		g_logger->error("g_FullscreenPassthroughPS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_fullscreenPassthroughPS);
-
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_FullscreenPassthroughTemporalPS, sizeof(g_FullscreenPassthroughTemporalPS), nullptr, &m_fullscreenPassthroughTemporalPS)))
-	{
-		g_logger->error("g_FullscreenPassthroughTemporalPS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_fullscreenPassthroughTemporalPS);
-
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_FullscreenPassthroughCompositePS, sizeof(g_FullscreenPassthroughCompositePS), nullptr, &m_fullscreenPassthroughCompositePS)))
-	{
-		g_logger->error("g_FullscreenPassthroughCompositePS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_fullscreenPassthroughCompositePS);
-
-	if (FAILED(m_d3dDevice->CreatePixelShader(g_FullscreenPassthroughCompositeTemporalPS, sizeof(g_FullscreenPassthroughCompositeTemporalPS), nullptr, &m_fullscreenPassthroughCompositeTemporalPS)))
-	{
-		g_logger->error("g_FullscreenPassthroughCompositeTemporalPS creation failure!");
-		return false;
-	}
-	SET_DXGI_DEBUGNAME(m_fullscreenPassthroughCompositeTemporalPS);
 
 	if (FAILED(m_d3dDevice->CreatePixelShader(g_debugAlphaToColorPS, sizeof(g_debugAlphaToColorPS), nullptr, &m_debugAlphaToColorPS)))
 	{
@@ -648,184 +615,6 @@ void PassthroughRendererDX11::SetupDebugTexture(DebugTexture& texture)
 }
 
 
-void PassthroughRendererDX11::SetupDisparityFilter(uint32_t width, uint32_t height)
-{
-	D3D11_TEXTURE2D_DESC uavTextureDesc = {};
-	uavTextureDesc.MipLevels = 1;
-	uavTextureDesc.Format = DXGI_FORMAT_R16G16_SNORM;
-	uavTextureDesc.Width = width;
-	uavTextureDesc.Height = height;
-	uavTextureDesc.ArraySize = 1;
-	uavTextureDesc.SampleDesc.Count = 1;
-	uavTextureDesc.SampleDesc.Quality = 0;
-	uavTextureDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
-	uavTextureDesc.Usage = D3D11_USAGE_DEFAULT;
-	uavTextureDesc.CPUAccessFlags = 0;
-
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-	srvDesc.Format = DXGI_FORMAT_R16G16_SNORM;
-	srvDesc.Texture2D.MipLevels = 1;
-
-	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-	uavDesc.Format = DXGI_FORMAT_R16G16_SNORM;
-	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-
-	for (int i = 0; i < m_frameData.size(); i++)
-	{
-		DX11FrameData& frameData = m_frameData[i];
-
-		if (FAILED(m_d3dDevice->CreateTexture2D(&uavTextureDesc, nullptr, &frameData.disparityFilter.Texture)))
-		{
-			g_logger->error("Disparity Map UAV CreateTexture2D error!");
-		}
-
-		if (FAILED(m_d3dDevice->CreateUnorderedAccessView(frameData.disparityFilter.Texture.Get(), &uavDesc, &frameData.disparityFilter.UAV)))
-		{
-			g_logger->error("Disparity Map CreateUnorderedAccessView error!");
-		}
-
-		if (FAILED(m_d3dDevice->CreateShaderResourceView(frameData.disparityFilter.Texture.Get(), &srvDesc, &frameData.disparityFilter.SRV)))
-		{
-			g_logger->error("Disparity Map CreateShaderResourceView error!");
-		}
-	}
-}
-
-
-
-void PassthroughRendererDX11::SetupPassthroughDepthStencil(uint32_t viewIndex, uint32_t swapchainIndex, uint32_t width, uint32_t height)
-{
-	{
-		D3D11_TEXTURE2D_DESC textureDesc = {};
-		textureDesc.MipLevels = 1;
-		textureDesc.Format = DXGI_FORMAT_R16_TYPELESS;
-		textureDesc.Width = width;
-		textureDesc.Height = height;
-		textureDesc.ArraySize = 1;
-		textureDesc.SampleDesc.Count = 1;
-		textureDesc.SampleDesc.Quality = 0;
-		textureDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-		textureDesc.Usage = D3D11_USAGE_DEFAULT;
-		textureDesc.CPUAccessFlags = 0;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srvDesc.Format = DXGI_FORMAT_R16_UNORM;
-		srvDesc.Texture2D.MipLevels = 1;
-
-		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
-		dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-		dsvDesc.Format = DXGI_FORMAT_D16_UNORM;
-		dsvDesc.Texture2D.MipSlice = 0;
-
-		DX11ViewData& viewData = m_viewData[viewIndex][swapchainIndex];
-
-		for (int i = 0; i < 2; i++)
-		{
-			viewData.passthroughDepthStencil[i].Width = width;
-			viewData.passthroughDepthStencil[i].Height = height;
-
-			if (FAILED(m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &viewData.passthroughDepthStencil[i].Texture)))
-			{
-				g_logger->error("Passthrough Depth Stencil CreateTexture2D error!");
-				return;
-			}
-
-			if (FAILED(m_d3dDevice->CreateShaderResourceView(viewData.passthroughDepthStencil[i].Texture.Get(), &srvDesc, &viewData.passthroughDepthStencil[i].SRV)))
-			{
-				g_logger->error("Passthrough Depth Stencil CreateShaderResourceView error!");
-				return;
-			}
-
-			if (FAILED(m_d3dDevice->CreateDepthStencilView(viewData.passthroughDepthStencil[i].Texture.Get(), &dsvDesc, &viewData.passthroughDepthStencil[i].DSV)))
-			{
-				g_logger->error("Passthrough Depth Stencil CreateDepthStencilView error!");
-			}
-		}
-	}
-
-	{
-		D3D11_TEXTURE2D_DESC textureDesc = {};
-		textureDesc.MipLevels = 1;
-		textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-		textureDesc.Width = width;
-		textureDesc.Height = height;
-		textureDesc.ArraySize = 1;
-		textureDesc.SampleDesc.Count = 1;
-		textureDesc.SampleDesc.Quality = 0;
-		textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-		textureDesc.Usage = D3D11_USAGE_DEFAULT;
-		textureDesc.CPUAccessFlags = 0;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srvDesc.Format = textureDesc.Format;
-		srvDesc.Texture2D.MipLevels = 1;
-
-		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
-		rtvDesc.Format = textureDesc.Format;
-		rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-
-		DX11ViewData& viewData = m_viewData[viewIndex][swapchainIndex];
-
-		if (FAILED(m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &viewData.passthroughCameraValidity.Texture)))
-		{
-			g_logger->error("Passthrough Camera Invalidation CreateTexture2D error!");
-			return;
-		}
-
-		if (FAILED(m_d3dDevice->CreateShaderResourceView(viewData.passthroughCameraValidity.Texture.Get(), &srvDesc, &viewData.passthroughCameraValidity.SRV)))
-		{
-			g_logger->error("Passthrough Camera Invalidation CreateShaderResourceView error!");
-			return;
-		}
-
-		if (FAILED(m_d3dDevice->CreateRenderTargetView(viewData.passthroughCameraValidity.Texture.Get(), &rtvDesc, &viewData.passthroughCameraValidity.RTV)))
-		{
-			g_logger->error("Passthrough Camera Invalidation CreateRenderTargetView error!");
-		}
-	}
-}
-
-
-void PassthroughRendererDX11::SetupUVDistortionMap(UVDistortionParameters& distortionParams)
-{
-	D3D11_TEXTURE2D_DESC textureDesc = {};
-	textureDesc.MipLevels = 1;
-	textureDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
-	textureDesc.Width = distortionParams.UVDistortionMapSize.width;
-	textureDesc.Height = distortionParams.UVDistortionMapSize.height;
-	textureDesc.ArraySize = 1;
-	textureDesc.SampleDesc.Count = 1;
-	textureDesc.SampleDesc.Quality = 0;
-	textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	textureDesc.Usage = D3D11_USAGE_DEFAULT;
-	textureDesc.CPUAccessFlags = 0;
-
-	D3D11_SUBRESOURCE_DATA uploadData = {};
-	uploadData.pSysMem = (void*)distortionParams.UVDistortionMap->data();
-	uploadData.SysMemPitch = distortionParams.UVDistortionMapSize.width * 8; // 2 * 32 bits
-
-	if (FAILED(m_d3dDevice->CreateTexture2D(&textureDesc, &uploadData, &m_uvDistortionMap.Texture)))
-	{
-		g_logger->error("UV Distortion Map CreateTexture2D error!");
-		return;
-	}
-
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-	srvDesc.Format = textureDesc.Format;
-	srvDesc.Texture2D.MipLevels = 1;
-
-	if (FAILED(m_d3dDevice->CreateShaderResourceView(m_uvDistortionMap.Texture.Get(), &srvDesc, &m_uvDistortionMap.SRV)))
-	{
-		g_logger->error("UV Distortion Map CreateShaderResourceView error!");
-		return;
-	}
-}
-
-
 DX11TemporaryRenderTarget& PassthroughRendererDX11::GetTemporaryRenderTarget(const uint32_t swapchainIndex, const uint32_t eyeIndex)
 {
 	DX11ViewData& viewData = m_viewData[eyeIndex][swapchainIndex];
@@ -1180,9 +969,9 @@ void PassthroughRendererDX11::GenerateMesh()
 }
 
 
-void PassthroughRendererDX11::GenerateDepthMesh(uint32_t width, uint32_t height)
+void PassthroughRendererDX11::GenerateDepthMesh(uint32_t width, uint32_t height, float pixelOffset)
 {
-	m_bUseHexagonGridMesh ? MeshCreateHexGrid(m_gridMesh, width, height) : MeshCreateGrid(m_gridMesh, width, height);
+	m_bUseHexagonGridMesh ? MeshCreateHexGrid(m_gridMesh, width, height) : MeshCreateGrid(m_gridMesh, width, height, pixelOffset);
 
 	D3D11_SUBRESOURCE_DATA vertexBufferData{};
 	vertexBufferData.pSysMem = m_gridMesh.vertices.data();
@@ -1296,7 +1085,7 @@ void PassthroughRendererDX11::UpdateRenderModels(const FrameRenderParameters& re
 	m_depthStencilStateDisabled.Get() )
 
 
-void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams)
+void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams)
 {
 	m_prevFrameIndex = m_frameIndex;
 	//Relying on the application not doing anything too weird with the swapchain indices
@@ -1330,15 +1119,9 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 		return;
 	}
 
+	if (renderParams.ProjectionMode != Projection_RoomView2D && !m_sharedUVUndistortionTexture.Texture.Get())
 	{
-		std::shared_lock readLock(distortionParams.ReadWriteMutex);
-
-		if (renderParams.ProjectionMode != Projection_RoomView2D &&
-			(!m_uvDistortionMap.Texture.Get() || m_fovScale != distortionParams.FovScale))
-		{
-			m_fovScale = distortionParams.FovScale;
-			SetupUVDistortionMap(distortionParams);
-		}
+		return;
 	}
 
 	if (mainConf.ProjectToRenderModels)
@@ -1363,98 +1146,94 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 	{
-		bool bDisparityMapReset = false;
+		bool bDepthMapReset = false;
 
-		if (depthFrame->OutputDisparityTextureSize.width != m_disparityMapWidth || (stereoConf.StereoUseDisparityTemporalFiltering && frameData.disparityFilter.Texture == nullptr))
+		uint32_t depthWidth = depthFrame->OutputDepthTextureSize.width / 2;
+		uint32_t depthHeight = depthFrame->OutputDepthTextureSize.height;
+
+		if (depthWidth != m_depthMapWidth)
 		{
-			m_disparityMapWidth = depthFrame->OutputDisparityTextureSize.width;
-
-			if (stereoConf.StereoUseDisparityTemporalFiltering)
-			{
-				SetupDisparityFilter(depthFrame->OutputDisparityTextureSize.width, depthFrame->OutputDisparityTextureSize.height);
-			}
-
-			for (int i = 0; i < m_viewData[0].size(); i++)
-			{
-				m_viewData[0][i].passthroughDepthStencil[0].Texture = nullptr;
-				m_viewData[0][i].passthroughDepthStencil[1].Texture = nullptr;
-				m_viewData[1][i].passthroughDepthStencil[0].Texture = nullptr;
-				m_viewData[0][i].passthroughDepthStencil[1].Texture = nullptr;
-			}
-			bDisparityMapReset = true;
+			m_depthMapWidth = depthWidth;
+			bDepthMapReset = true;
 		}
-		
-		bool bHasDisparityMap = false;
-		for (auto dispMap : m_sharedDisparityMaps)
-		{
-			if (dispMap.Texture.Get() == reinterpret_cast<ID3D11Texture2D*>(depthFrame->OutputDisparityMapNativeTexture))
-			{
-				frameData.disparityMap.SRV = dispMap.SRV;
-				frameData.disparityMap.Texture = dispMap.Texture;
-				frameData.disparityMap.UAV = dispMap.UAV;
 
-				bHasDisparityMap = true;
+		bool bHasDepthMap = false;
+		for (auto depthMap : m_sharedDepthMaps)
+		{
+			if (depthMap.Texture.Get() == reinterpret_cast<ID3D11Texture2D*>(depthFrame->OutputDepthMapNativeTexture))
+			{
+				frameData.depthMap = depthMap.SRV;
+
+				bHasDepthMap = true;
 				break;
 			}
 		}
 
-		if (!bHasDisparityMap)
+		if (!bHasDepthMap)
 		{
-			g_logger->error("No disparity map found!");
+			g_logger->error("No depth map found!");
 			return;
 		}
 
 
-		bool bDepthMapsReset = false;
-
-
-		if(viewDataLeft.passthroughDepthStencil[0].Texture == nullptr || 
-			viewDataRight.passthroughDepthStencil[0].Texture == nullptr ||
-			(viewDataLeft.passthroughDepthStencil[0].Width != depthFrame->OutputDisparityTextureSize.width * stereoConf.StereoDepthMapScale / 2) ||
-			(viewDataLeft.passthroughDepthStencil[0].Height != depthFrame->OutputDisparityTextureSize.height * stereoConf.StereoDepthMapScale))
-		{
-			uint32_t width = depthFrame->OutputDisparityTextureSize.width * stereoConf.StereoDepthMapScale / 2;
-			uint32_t height = depthFrame->OutputDisparityTextureSize.height * stereoConf.StereoDepthMapScale;
-
-			SetupPassthroughDepthStencil(0, renderParams.LeftFrameIndex, width, height);
-			SetupPassthroughDepthStencil(1, renderParams.RightFrameIndex, width, height);
-
-			bDepthMapsReset = true;
-		}
-
-
-		if (m_bUseHexagonGridMesh != stereoConf.StereoUseHexagonGridMesh || bDisparityMapReset || bDepthMapsReset)
+		if (m_bUseHexagonGridMesh != stereoConf.StereoUseHexagonGridMesh || bDepthMapReset)
 		{
 			m_bUseHexagonGridMesh = stereoConf.StereoUseHexagonGridMesh;
 
-			GenerateDepthMesh(depthFrame->OutputDisparityTextureSize.width * stereoConf.StereoDepthMapScale / 2, depthFrame->OutputDisparityTextureSize.width * stereoConf.StereoDepthMapScale);
+			float pixelOffset = 0.5f;
+			GenerateDepthMesh(depthFrame->OutputDepthTextureSize.width / 2, depthFrame->OutputDepthTextureSize.height, pixelOffset);
+		}
+
+
+
+		if (depthFrame->OutputMotionVectorNativeTexture != nullptr && stereoConf.StereoDisparityTemporalFiltering_UseOFMotionVectors)
+		{
+			for (auto mvMap : m_sharedMotionVectors)
+			{
+				if (mvMap.Texture.Get() == reinterpret_cast<ID3D11Texture2D*>(depthFrame->OutputMotionVectorNativeTexture))
+				{
+					frameData.motionVectorMap = mvMap.SRV;
+					break;
+				}
+			}
 		}
 	}
 
 	VSPassConstantBuffer vsBuffer{};
 
-	vsBuffer.worldToCameraFrameProjectionLeft = renderParams.CameraLeft.WorldToProjection;
-	vsBuffer.worldToCameraFrameProjectionRight = renderParams.CameraRight.WorldToProjection;
+	vsBuffer.worldToCameraFrameProjectionUVNormLeft = renderParams.CameraLeft.WorldToProjectionUVNorm;
+	vsBuffer.worldToCameraFrameProjectionUVNormRight = renderParams.CameraRight.WorldToProjectionUVNorm;
 
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 	{
-		vsBuffer.depthFrameViewToWorldLeft = depthFrame->DisparityViewToWorldLeft;
-		vsBuffer.depthFrameViewToWorldRight = depthFrame->DisparityViewToWorldRight;
-		vsBuffer.disparityToDepth = depthFrame->DisparityToDepth;
-		vsBuffer.disparityDownscaleFactor = depthFrame->DisparityDownscaleFactor;
-		vsBuffer.disparityTextureSize[0] = depthFrame->OutputDisparityTextureSize.width;
-		vsBuffer.disparityTextureSize[1] = depthFrame->OutputDisparityTextureSize.height;
-		vsBuffer.minDisparity = depthFrame->MinDisparity;
-		vsBuffer.maxDisparity = depthFrame->MaxDisparity;
+		vsBuffer.depthFrameProjectionToWorldLeft = depthFrame->HMDProjectionNDCToWorldLeft;
+		vsBuffer.depthFrameProjectionToWorldRight = depthFrame->HMDProjectionNDCToWorldRight;
+		vsBuffer.depthDownscaleFactor = depthFrame->DisparityDownscaleFactor;
+		vsBuffer.depthTextureSize[0] = depthFrame->OutputDepthTextureSize.width;
+		vsBuffer.depthTextureSize[1] = depthFrame->OutputDepthTextureSize.height;
 		vsBuffer.cutoutFactor = stereoConf.StereoCutoutFactor;
 		vsBuffer.cutoutOffset = stereoConf.StereoCutoutOffset;
 		vsBuffer.cutoutFilterWidth = stereoConf.StereoCutoutFilterWidth;
-		vsBuffer.disparityFilterWidth = stereoConf.StereoDisparityFilterWidth;
-		vsBuffer.disparityFilterConfidenceCutout = stereoConf.StereoDisparityFilterConfidenceCutout;
+		vsBuffer.depthFilterWidth = stereoConf.StereoDisparityFilterWidth;
+		vsBuffer.depthFilterConfidenceCutout = stereoConf.StereoDisparityFilterConfidenceCutout;
 		vsBuffer.bFindDiscontinuities = stereoConf.StereoCutoutEnabled;
 		vsBuffer.bUseDisparityTemporalFilter = stereoConf.StereoUseDisparityTemporalFiltering;
 		vsBuffer.depthFoldStrength = stereoConf.StereoDepthContourStrength;
 		vsBuffer.depthFoldTreshold = stereoConf.StereoDepthContourThreshold;
+		vsBuffer.occlusionSampleOffsetFactor = stereoConf.StereoOcclusionSampleOffsetFactor;
+		vsBuffer.occlusionSampleOffsetBorderShift = stereoConf.StereoOcclusionSampleOffsetBorderShift;
+		vsBuffer.bUseMotionVectors = (depthFrame->OutputMotionVectorNativeTexture != nullptr && stereoConf.StereoUseDisparityTemporalFiltering && stereoConf.StereoDisparityTemporalFiltering_UseOFMotionVectors);
+
+		if (mainConf.DebugStereoReconstructionFreeze)
+		{
+			// Multiply the motion vectors with a fixed value when the depth frame is frozen.
+			vsBuffer.motionVectorTimeFactor = depthFrame->PreviousFrameDeltaTSeconds > 0.0f ? 0.050f / depthFrame->PreviousFrameDeltaTSeconds : 0.0f;
+		}
+		else
+		{
+			float depthToCameraExposure = (float)GetPerfTimeDiffSeconds(depthFrame->FrameExposureTimestamp, frame->FrameExposureTimestamp);
+			vsBuffer.motionVectorTimeFactor = depthFrame->PreviousFrameDeltaTSeconds > 0.0f ? depthToCameraExposure / depthFrame->PreviousFrameDeltaTSeconds : 0.0f;
+		}
 	}
 
 	m_renderContext->UpdateSubresource(frameData.vsPassConstantBuffer.Get(), 0, nullptr, &vsBuffer, 0, 0);
@@ -1476,8 +1255,8 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 
 
 	ID3D11ShaderResourceView* psSRVs[2] = {
-		psSRVs[0] = (ID3D11ShaderResourceView*)frame->FrameTextureResource,
-		psSRVs[1] = m_uvDistortionMap.SRV.Get()
+		psSRVs[0] = (ID3D11ShaderResourceView*)frame->GPUFrameSharedTexture,
+		psSRVs[1] = m_sharedUVUndistortionTexture.SRV.Get()
 	};
 
 	bool bGotDebugTexture = false;
@@ -1509,7 +1288,7 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 		}	
 	}
 
-	if (!bGotDebugTexture && frame->FrameTextureResource == nullptr)
+	if (!bGotDebugTexture && frame->GPUFrameSharedTexture == nullptr)
 	{
 		return;
 	}
@@ -1534,8 +1313,8 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	}
 
 	PSPassConstantBuffer psPassBuffer = {};
-	psPassBuffer.worldToCameraFrameProjectionLeft = renderParams.CameraLeft.WorldToProjection;
-	psPassBuffer.worldToCameraFrameProjectionRight = renderParams.CameraRight.WorldToProjection;
+	psPassBuffer.worldToCameraFrameProjectionUVNormLeft = renderParams.CameraLeft.WorldToProjectionUVNorm;
+	psPassBuffer.worldToCameraFrameProjectionUVNormRight = renderParams.CameraRight.WorldToProjectionUVNorm;
 
 	psPassBuffer.depthRange = XrVector2f(NEAR_PROJECTION_DISTANCE, renderParams.ProjectionDistance);
 	psPassBuffer.depthCutoffRange = XrVector2f(renderParams.DepthRangeMin, renderParams.DepthRangeMax);
@@ -1559,20 +1338,16 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	psPassBuffer.temporalFilteringSampling = mainConf.TemporalFilteringSampling;
 	psPassBuffer.temporalFilteringFactor = mainConf.TemporalFilteringFactor;
 	psPassBuffer.temporalFilteringColorRangeCutoff = mainConf.TemporalFilteringRejectionOffset;
-	psPassBuffer.cutoutCombineFactor = stereoConf.StereoCutoutCombineFactor;
-	psPassBuffer.bDoColorAdjustment = !frame->bColorsPreadjusted && (fabsf(mainConf.Brightness) > 0.01f || fabsf(mainConf.Contrast - 1.0f) > 0.01f || fabsf(mainConf.Saturation - 1.0f) > 0.01f || fabsf(mainConf.GammaCorrection- 1.0f) > 0.01f);
-	psPassBuffer.depthTemporalFilterFactor = stereoConf.StereoDisparityTemporalFilteringStrength;
-	psPassBuffer.depthTemporalFilterDistance = stereoConf.StereoDisparityTemporalFilteringDistance;
+	psPassBuffer.cameraCombineFactor = mainConf.BlendStereoCameras ? mainConf.StereoBlendCameraFactor : 0.0f;
+	psPassBuffer.cameraCombineExponent = mainConf.StereoBlendExponent;
+	psPassBuffer.bDoColorAdjustment = !frame->bIsGPUColorsPreadjusted && (fabsf(mainConf.Brightness) > 0.01f || fabsf(mainConf.Contrast - 1.0f) > 0.01f || fabsf(mainConf.Saturation - 1.0f) > 0.01f || fabsf(mainConf.GammaCorrection- 1.0f) > 0.01f);
 	psPassBuffer.bDebugDepth = mainConf.DebugSource == DebugSource_OutputDepth;
 	psPassBuffer.debugOverlay = mainConf.DebugOverlay;
 	psPassBuffer.bUseFisheyeCorrection = renderParams.ProjectionMode != Projection_RoomView2D;
 	psPassBuffer.bIsFirstRenderOfCameraFrame = renderParams.bIsFirstRenderOfCameraFrame;
 	psPassBuffer.bUseDepthCutoffRange = renderParams.bEnableDepthRange;
 	psPassBuffer.bClampCameraFrame = m_configManager->GetConfig_Camera().ClampCameraFrame;
-	psPassBuffer.depthContourStrength = stereoConf.StereoDepthFullscreenContourStrength;
-	psPassBuffer.depthContourTreshold = stereoConf.StereoDepthFullscreenContourThreshold;
-	psPassBuffer.depthContourFilterWidth = stereoConf.StereoDepthFullscreenContourFilterWidth;
-	psPassBuffer.bIsCutoutEnabled = stereoConf.StereoCutoutEnabled;
+	psPassBuffer.bIsCutoutEnabled = mainConf.CompositeStereoCameras;
 	psPassBuffer.bIsAppAlphaInverted = renderParams.bInvertLayerAlpha;
 	psPassBuffer.bHasReversedDepth = renderParams.bHasReversedDepth;
 
@@ -1608,10 +1383,10 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	// Render left eye
 	if (renderParams.LeftFrameIndex >= 0)
 	{
-		if (renderParams.ProjectionMode == Projection_StereoReconstruction)
+		/*if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 		{
 			RenderDepthPrepassView(RenderEye_Left, layer, frame, depthFrame, numIndices, renderParams);
-		}
+		}*/
 
 		if (renderParams.BlendMode == Masked)
 		{
@@ -1646,10 +1421,10 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	// Render right eye
 	if (renderParams.RightFrameIndex >= 0)
 	{
-		if (renderParams.ProjectionMode == Projection_StereoReconstruction)
+		/*if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 		{
 			RenderDepthPrepassView(RenderEye_Right, layer, frame, depthFrame, numIndices, renderParams);
-		}
+		}*/
 
 		if (renderParams.BlendMode == Masked)
 		{
@@ -1691,7 +1466,7 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 
 
 
-void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -1741,24 +1516,24 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 	VSViewConstantBuffer vsViewBuffer = {};
 
 	vsViewBuffer.worldToHMDProjection = (eye == RenderEye_Left) ? 
-		renderParams.HMDEyeLeft.WorldToProjection : 
-		renderParams.HMDEyeRight.WorldToProjection;
+		renderParams.HMDEyeLeft.WorldToProjectionNDC : 
+		renderParams.HMDEyeRight.WorldToProjectionNDC;
 
 	XrMatrix4x4f_Invert(&vsViewBuffer.HMDProjectionToWorld, &vsViewBuffer.worldToHMDProjection);
 
 	vsViewBuffer.prevHMDFrame_WorldToHMDProjection = (eye == RenderEye_Left) ? 
-		renderParams.PrevHMDFrame_HMDEyeLeft.WorldToProjection : 
-		renderParams.PrevHMDFrame_HMDEyeRight.WorldToProjection;
+		renderParams.PrevHMDFrame_HMDEyeLeft.WorldToProjectionNDC :
+		renderParams.PrevHMDFrame_HMDEyeRight.WorldToProjectionNDC;
 
 	vsViewBuffer.prevCameraFrame_WorldToHMDProjection = (eye == RenderEye_Left) ? 
-		renderParams.ColorHistory_HMDEyeLeft.WorldToProjection :
-		renderParams.ColorHistory_HMDEyeRight.WorldToProjection;
+		renderParams.ColorHistory_HMDEyeLeft.WorldToProjectionNDC :
+		renderParams.ColorHistory_HMDEyeRight.WorldToProjectionNDC;
 
 	XrMatrix4x4f& hmdViewToWorld = (eye == RenderEye_Left) ? renderParams.HMDEyeLeft.ViewToWorld : renderParams.HMDEyeRight.ViewToWorld;
 	XrVector3f inPos{ 0,0,0 };
 	XrMatrix4x4f_TransformVector3f(&vsViewBuffer.projectionOriginWorld, &hmdViewToWorld, &inPos);
 
-	vsViewBuffer.disparityUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
+	vsViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 	vsViewBuffer.projectionDistance = renderParams.ProjectionDistance;
 	vsViewBuffer.floorHeightOffset = mainConf.FloorHeightOffset;
 	vsViewBuffer.cameraBlendWeight = 1.0;
@@ -1776,13 +1551,13 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 	psViewBuffer.HMDProjectionToWorld = vsViewBuffer.HMDProjectionToWorld;
 	psViewBuffer.prevHMDFrame_WorldToHMDProjection = vsViewBuffer.prevHMDFrame_WorldToHMDProjection;
 	psViewBuffer.prevCameraFrame_WorldToHMDProjection = vsViewBuffer.prevCameraFrame_WorldToHMDProjection;
-
 	psViewBuffer.prepassUVBounds = { 0.0f, 0.0f, 1.0f, 1.0f };
 	psViewBuffer.frameUVBounds = GetFrameUVBounds(eye, frame->FrameLayout);
 	psViewBuffer.crossUVBounds = GetFrameUVBounds((eye == RenderEye_Left ? RenderEye_Right : RenderEye_Left), frame->FrameLayout);
+	psViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 	psViewBuffer.rtArrayIndex = layer->views[viewIndex].subImage.imageArrayIndex;
 	psViewBuffer.cameraViewIndex = viewIndex;
-	psViewBuffer.bDoCutout = stereoConf.StereoCutoutEnabled && renderParams.ProjectionMode != Projection_StereoReconstruction;
+	psViewBuffer.bDoCutout = mainConf.CompositeStereoCameras && renderParams.ProjectionMode != Projection_StereoReconstruction;
 	psViewBuffer.bPremultiplyAlpha = (renderParams.BlendMode == AlphaBlendPremultiplied) && !bCompositeDepth;
 	psViewBuffer.bUseFullscreenQuad = renderParams.ProjectionMode == Projection_StereoReconstruction;
 
@@ -1791,7 +1566,7 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 	ID3D11Buffer* psBuffers[3] = { frameData.psPassConstantBuffer.Get(), viewData.psViewConstantBuffer.Get(), frameData.psMaskedConstantBuffer.Get() };
 	m_renderContext->PSSetConstantBuffers(0, 3, psBuffers);
 
-	const UINT strides[] = { sizeof(float) * 3 };
+	/*const UINT strides[] = { sizeof(float) * 3 };
 	const UINT offsets[] = { 0 };
 
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
@@ -1805,162 +1580,16 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 		m_renderContext->IASetVertexBuffers(0, 1, m_cylinderMeshVertexBuffer.GetAddressOf(), strides, offsets);
 		m_renderContext->IASetIndexBuffer(m_cylinderMeshIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
 		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);	
-	}
+	}*/
 }
 
 
 
-// Reprojects one or two disparity maps into HMD projection space depth maps.
-void PassthroughRendererDX11::RenderDepthPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
-{
-	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
-	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
-
-	DX11FrameData& frameData = m_frameData[m_frameIndex];
-	int viewIndex = (eye == RenderEye_Left) ? 0 : 1;
-
-	DX11ViewData& viewData = m_viewData[viewIndex][swapchainIndex];
-
-	Config_Main& mainConf = m_configManager->GetConfig_Main();
-	Config_Stereo& stereoConf = m_configManager->GetConfig_Stereo();
-
-	D3D11_VIEWPORT viewport = { 0.0f, 0.0f, (float)viewData.passthroughDepthStencil[0].Width, (float)viewData.passthroughDepthStencil[0].Height, 0.0f, 1.0f };
-	D3D11_RECT scissor = { 0, 0, (long)viewData.passthroughDepthStencil[0].Width, (long)viewData.passthroughDepthStencil[0].Height };
-	m_renderContext->RSSetState(renderParams.bMirrorRender ? m_rasterizerStateMirrored.Get() : m_rasterizerState.Get());
-	m_renderContext->RSSetViewports(1, &viewport);
-	m_renderContext->RSSetScissorRects(1, &scissor);
-
-	ID3D11Buffer* vsBuffers[2] = { viewData.vsViewConstantBuffer.Get(), frameData.vsPassConstantBuffer.Get() };
-	m_renderContext->VSSetConstantBuffers(0, 2, vsBuffers);
-
-	ID3D11ShaderResourceView* vsSRVs[1] = { frameData.disparityMap.SRV.Get() };
-	m_renderContext->VSSetShaderResources(0, 1, vsSRVs);
-
-	m_renderContext->IASetInputLayout(m_inputLayout.Get());
-
-	const UINT strides[] = { sizeof(float) * 3 };
-	const UINT offsets[] = { 0 };
-
-	m_renderContext->IASetVertexBuffers(0, 1, m_gridMeshVertexBuffer.GetAddressOf(), strides, offsets);
-	m_renderContext->IASetIndexBuffer(m_gridMeshIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
-	m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-	m_renderContext->VSSetShader(m_passthroughStereoVS.Get(), nullptr, 0);
-
-	m_renderContext->ClearDepthStencilView(viewData.passthroughDepthStencil[0].DSV.Get(), D3D11_CLEAR_DEPTH, renderParams.bHasReversedDepth ? 0.0f : 1.0f, 0);
-
-	m_renderContext->OMSetRenderTargetsAndUnorderedAccessViews(1, viewData.passthroughCameraValidity.RTV.GetAddressOf(), viewData.passthroughDepthStencil[0].DSV.Get(), 0, 0, nullptr, nullptr);
-
-	float blendFactor[4] = { 1,0,1,0 };
-	m_renderContext->OMSetBlendState(m_blendStateWriteFactored.Get(), blendFactor, UINT_MAX);
-	m_renderContext->OMSetDepthStencilState(renderParams.bHasReversedDepth ? m_depthStencilStateGreaterWrite.Get() : m_depthStencilStateLessWrite.Get(), 1);
-
-	ID3D11ShaderResourceView* oldPSSRVs[2];
-	m_renderContext->PSGetShaderResources(0, 2, oldPSSRVs);
-
-	ID3D11Buffer* psBuffers[2] = { frameData.psPassConstantBuffer.Get(), viewData.psViewConstantBuffer.Get() };
-	m_renderContext->PSSetConstantBuffers(0, 2, psBuffers);
-
-	if (stereoConf.StereoUseDisparityTemporalFiltering)
-	{
-		int prevSwapchain = (eye == RenderEye_Left) ? m_prevSwapchainLeft : m_prevSwapchainRight;
-		ID3D11ShaderResourceView* psSRVs[2] = {
-			m_viewData[viewIndex][prevSwapchain].passthroughDepthStencil[0].SRV.Get(),
-			m_viewData[viewIndex][prevSwapchain].passthroughCameraValidity.SRV.Get()
-		};
-		m_renderContext->PSSetShaderResources(0, 2, psSRVs);
-
-		m_renderContext->PSSetShader(m_depthWriteTemporalPS.Get(), nullptr, 0);
-	}
-	else
-	{
-		m_renderContext->PSSetShader(m_depthWritePS.Get(), nullptr, 0);
-	}
-
-	VSViewConstantBuffer vsViewBuffer = {};
-
-	vsViewBuffer.worldToHMDProjection = (eye == RenderEye_Left) ? 
-		renderParams.HMDEyeLeft.WorldToProjection : 
-		renderParams.HMDEyeRight.WorldToProjection;
-
-	XrMatrix4x4f_Invert(&vsViewBuffer.HMDProjectionToWorld, &vsViewBuffer.worldToHMDProjection);
-
-	vsViewBuffer.prevHMDFrame_WorldToHMDProjection = (eye == RenderEye_Left) ? 
-		renderParams.PrevHMDFrame_HMDEyeLeft.WorldToProjection : 
-		renderParams.PrevHMDFrame_HMDEyeRight.WorldToProjection;
-
-	vsViewBuffer.prevCameraFrame_WorldToHMDProjection = (eye == RenderEye_Left) ?
-		renderParams.ColorHistory_HMDEyeLeft.WorldToProjection :
-		renderParams.ColorHistory_HMDEyeRight.WorldToProjection;
-
-	XrMatrix4x4f& hmdViewToWorld = (eye == RenderEye_Left) ? renderParams.HMDEyeLeft.ViewToWorld : renderParams.HMDEyeRight.ViewToWorld;
-	XrVector3f inPos{ 0,0,0 };
-	XrMatrix4x4f_TransformVector3f(&vsViewBuffer.projectionOriginWorld, &hmdViewToWorld, &inPos);
-
-	vsViewBuffer.projectionDistance = renderParams.ProjectionDistance;
-	vsViewBuffer.floorHeightOffset = mainConf.FloorHeightOffset;
-	vsViewBuffer.cameraViewIndex = viewIndex;
-	vsViewBuffer.cameraBlendWeight = 1.0;
-	vsViewBuffer.disparityUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
-
-	m_renderContext->UpdateSubresource(viewData.vsViewConstantBuffer.Get(), 0, nullptr, &vsViewBuffer, 0, 0);
-
-	PSViewConstantBuffer psViewBuffer = {};
-	psViewBuffer.prepassUVBounds = { 0.0f, 0.0f, 1.0f, 1.0f };
-	psViewBuffer.frameUVBounds = GetFrameUVBounds(eye, frame->FrameLayout);
-	psViewBuffer.rtArrayIndex = layer->views[viewIndex].subImage.imageArrayIndex;
-	psViewBuffer.bPremultiplyAlpha = false;
-	psViewBuffer.bDoCutout = false;
-
-	m_renderContext->UpdateSubresource(viewData.psViewConstantBuffer.Get(), 0, nullptr, &psViewBuffer, 0, 0);
-
-
-	m_renderContext->DrawIndexed(numIndices, 0, 0);
-
-
-	if (stereoConf.StereoCutoutEnabled)
-	{
-		vsViewBuffer.cameraViewIndex = (eye != RenderEye_Left) ? 0 : 1;
-		vsViewBuffer.disparityUVBounds = GetFrameUVBounds((eye == RenderEye_Left) ? RenderEye_Right : RenderEye_Left, FrameLayout_StereoHorizontal);
-		vsViewBuffer.cameraBlendWeight = stereoConf.StereoCutoutSecondaryCameraWeight;
-
-		m_renderContext->UpdateSubresource(viewData.vsViewConstantBuffer.Get(), 0, nullptr, &vsViewBuffer, 0, 0);
-
-		psViewBuffer.bDoCutout = true;
-
-		m_renderContext->UpdateSubresource(viewData.psViewConstantBuffer.Get(), 0, nullptr, &psViewBuffer, 0, 0);
-
-		if (stereoConf.StereoUseDisparityTemporalFiltering)
-		{
-			int prevSwapchain = (eye == RenderEye_Left) ? m_prevSwapchainLeft : m_prevSwapchainRight;
-			ID3D11ShaderResourceView* psSRVs[2] = {
-				m_viewData[viewIndex][prevSwapchain].passthroughDepthStencil[1].SRV.Get(),
-				m_viewData[viewIndex][prevSwapchain].passthroughCameraValidity.SRV.Get()
-			};
-			m_renderContext->PSSetShaderResources(0, 2, psSRVs);
-		}
-
-		m_renderContext->ClearDepthStencilView(viewData.passthroughDepthStencil[1].DSV.Get(), D3D11_CLEAR_DEPTH, renderParams.bHasReversedDepth ? 0.0f : 1.0f, 0);
-
-		m_renderContext->OMSetRenderTargets(1, viewData.passthroughCameraValidity.RTV.GetAddressOf(), viewData.passthroughDepthStencil[1].DSV.Get());
-
-		blendFactor[0] = 0;
-		blendFactor[1] = 1;
-		blendFactor[2] = 0;
-		blendFactor[3] = 1;
-		m_renderContext->OMSetBlendState(m_blendStateWriteFactored.Get(), blendFactor, UINT_MAX);
-
-
-		m_renderContext->DrawIndexed(numIndices, 0, 0);
-	}
-
-	m_renderContext->PSSetShaderResources(0, 2, oldPSSRVs);
-}
 
 
 
 // Renders chroma key cutout into the rendertarget alpha channel.
-void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -2014,8 +1643,8 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 
 	VSViewConstantBuffer vsViewBuffer = {};
 	vsViewBuffer.worldToHMDProjection = (eye == RenderEye_Left) ?
-		renderParams.HMDEyeLeft.WorldToProjection :
-		renderParams.HMDEyeRight.WorldToProjection;
+		renderParams.HMDEyeLeft.WorldToProjectionNDC :
+		renderParams.HMDEyeRight.WorldToProjectionNDC;
 
 	XrMatrix4x4f_Invert(&vsViewBuffer.HMDProjectionToWorld, &vsViewBuffer.worldToHMDProjection);
 
@@ -2023,7 +1652,7 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	XrVector3f inPos{ 0,0,0 };
 	XrMatrix4x4f_TransformVector3f(&vsViewBuffer.projectionOriginWorld, &hmdViewToWorld, &inPos);
 
-	vsViewBuffer.disparityUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
+	vsViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 	vsViewBuffer.projectionDistance = renderParams.ProjectionDistance;
 	vsViewBuffer.floorHeightOffset = mainConf.FloorHeightOffset;
 	vsViewBuffer.cameraBlendWeight = 1.0;
@@ -2055,7 +1684,7 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	psViewBuffer.crossUVBounds = GetFrameUVBounds((eye == RenderEye_Left ? RenderEye_Right : RenderEye_Left), frame->FrameLayout);
 	psViewBuffer.rtArrayIndex = layer->views[viewIndex].subImage.imageArrayIndex;
 	psViewBuffer.cameraViewIndex = viewIndex;
-	psViewBuffer.bDoCutout = renderParams.ProjectionMode == Projection_StereoReconstruction && stereoConf.StereoCutoutEnabled;
+	psViewBuffer.bDoCutout = renderParams.ProjectionMode == Projection_StereoReconstruction && mainConf.CompositeStereoCameras;
 	psViewBuffer.bPremultiplyAlpha = false;
 	psViewBuffer.bUseFullscreenQuad = renderParams.ProjectionMode == Projection_StereoReconstruction;
 
@@ -2082,7 +1711,7 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	}
 	else
 	{
-		cameraFrameSRV = (ID3D11ShaderResourceView*)frame->FrameTextureResource;
+		cameraFrameSRV = (ID3D11ShaderResourceView*)frame->GPUFrameSharedTexture;
 	}
 
 	ID3D11ShaderResourceView* prepassSourceTexture;
@@ -2096,30 +1725,9 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 		prepassSourceTexture = viewData.renderTarget.SRV.Get();
 	}
 
-	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
+	if (renderParams.ProjectionMode != Projection_RoomView2D)
 	{
-		ID3D11ShaderResourceView* psSRVs[5];
-		m_renderContext->PSGetShaderResources(0, 2, psSRVs);
-
-		psSRVs[0] = prepassSourceTexture;
-		psSRVs[1] = m_uvDistortionMap.SRV.Get();
-		psSRVs[2] = viewData.passthroughCameraValidity.SRV.Get();
-		psSRVs[3] = viewData.passthroughDepthStencil[0].SRV.Get();
-
-		if (stereoConf.StereoCutoutEnabled)
-		{
-			psSRVs[4] = viewData.passthroughDepthStencil[1].SRV.Get();
-
-			m_renderContext->PSSetShaderResources(0, 5, psSRVs);
-		}
-		else
-		{
-			m_renderContext->PSSetShaderResources(0, 4, psSRVs);
-		}
-	}
-	else if (renderParams.ProjectionMode == Projection_Custom2D)
-	{
-		ID3D11ShaderResourceView* views[2] = { prepassSourceTexture, m_uvDistortionMap.SRV.Get() };
+		ID3D11ShaderResourceView* views[2] = { prepassSourceTexture, m_sharedUVUndistortionTexture.SRV.Get() };
 		m_renderContext->PSSetShaderResources(0, 2, views);
 	}
 	else
@@ -2130,17 +1738,37 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	ID3D11Buffer* psBuffers[3] = { frameData.psPassConstantBuffer.Get(), viewData.psViewConstantBuffer.Get(), frameData.psMaskedConstantBuffer.Get() };
 	m_renderContext->PSSetConstantBuffers(0, 3, psBuffers);
 
-	m_renderContext->PSSetShader(renderParams.ProjectionMode == Projection_StereoReconstruction ? m_maskedAlphaPrepassFullscreenPS.Get() : m_maskedAlphaPrepassPS.Get(), nullptr, 0);
+	m_renderContext->PSSetShader(m_maskedAlphaPrepassPS.Get(), nullptr, 0);
 
 	// Draw with simple vertex shader if we don't need to sample camera
-	if (renderParams.ProjectionMode == Projection_StereoReconstruction || (!bCompositeDepth && !m_configManager->GetConfig_Core().CoreForceMaskedUseCameraImage))
+	if (!m_configManager->GetConfig_Core().CoreForceMaskedUseCameraImage)
 	{
-		m_renderContext->RSSetState(m_rasterizerState.Get());
 		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		m_renderContext->RSSetState(m_rasterizerState.Get());
 		m_renderContext->VSSetShader(m_fullscreenQuadVS.Get(), nullptr, 0);
 		
 
 		m_renderContext->Draw(3, 0);
+	}
+	else if(renderParams.ProjectionMode == Projection_StereoReconstruction)
+	{
+		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		m_renderContext->RSSetState(renderParams.bMirrorRender ? m_rasterizerStateMirrored.Get() : m_rasterizerState.Get());
+		m_renderContext->VSSetShader(m_passthroughStereoVS.Get(), nullptr, 0);
+
+		if (frameData.motionVectorMap.Get() != nullptr)
+		{
+			ID3D11ShaderResourceView* vsSRVs[2] = { frameData.depthMap.Get(), frameData.motionVectorMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 2, vsSRVs);
+		}
+		else
+		{
+			ID3D11ShaderResourceView* vsSRVs[1] = { frameData.depthMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 1, vsSRVs);
+		}
+
+
+		m_renderContext->DrawIndexed(numIndices, 0, 0);
 	}
 	else
 	{
@@ -2164,7 +1792,7 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	}
 	else
 	{
-		ID3D11ShaderResourceView* views[3] = { cameraFrameSRV, m_uvDistortionMap.SRV.Get(), tempTarget.SRV.Get() };
+		ID3D11ShaderResourceView* views[3] = { cameraFrameSRV, m_sharedUVUndistortionTexture.SRV.Get(), tempTarget.SRV.Get() };
 		m_renderContext->PSSetShaderResources(0, 3, views);
 	}
 
@@ -2200,7 +1828,7 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 
 
 // Renders an alpha cutout into the rendertarget.
-void PassthroughRendererDX11::RenderAlphaPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderAlphaPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -2231,40 +1859,20 @@ void PassthroughRendererDX11::RenderAlphaPrepassView(const ERenderEye eye, const
 	if (bCompositeDepth && depthStencil == nullptr) { return; }
 
 
-	if (mainConf.EnableTemporalFiltering)
-	{
-		ID3D11UnorderedAccessView* UAVs[1] = { m_cameraFilter[viewIndex][m_currentCameraFilterIndex].UAV.Get() };
-		m_renderContext->OMSetRenderTargetsAndUnorderedAccessViews(1, &rendertarget, depthStencil, 1, 1, UAVs, nullptr);
-	}
-	else
-	{
-		m_renderContext->OMSetRenderTargetsAndUnorderedAccessViews(1, &rendertarget, depthStencil, 0, 0, nullptr, nullptr);
-	}
+	m_renderContext->OMSetRenderTargetsAndUnorderedAccessViews(1, &rendertarget, depthStencil, 0, 0, nullptr, nullptr);
 
 
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 	{
-		if (stereoConf.StereoUseDisparityTemporalFiltering)
+		if (frameData.motionVectorMap.Get() != nullptr)
 		{
-			int prevSwapchain = (eye == RenderEye_Left) ? m_prevSwapchainLeft : m_prevSwapchainRight;
-			ID3D11ShaderResourceView* vsSRVs[6] = {
-				viewData.passthroughDepthStencil[0].SRV.Get(),
-				viewData.passthroughDepthStencil[1].SRV.Get(),
-				viewData.passthroughCameraValidity.SRV.Get() ,
-				m_viewData[viewIndex][prevSwapchain].passthroughDepthStencil[0].SRV.Get(),
-				m_viewData[viewIndex][prevSwapchain].passthroughDepthStencil[1].SRV.Get(),
-				m_viewData[viewIndex][prevSwapchain].passthroughCameraValidity.SRV.Get()
-			};
-			m_renderContext->VSSetShaderResources(0, 6, vsSRVs);
+			ID3D11ShaderResourceView* vsSRVs[2] = { frameData.depthMap.Get(), frameData.motionVectorMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 2, vsSRVs);
 		}
 		else
 		{
-			ID3D11ShaderResourceView* vsSRVs[3] = {
-				viewData.passthroughDepthStencil[0].SRV.Get(),
-				viewData.passthroughDepthStencil[1].SRV.Get(),
-				viewData.passthroughCameraValidity.SRV.Get()
-			};
-			m_renderContext->VSSetShaderResources(0, 3, vsSRVs);
+			ID3D11ShaderResourceView* vsSRVs[1] = { frameData.depthMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 1, vsSRVs);
 		}
 	}
 
@@ -2314,7 +1922,14 @@ void PassthroughRendererDX11::RenderAlphaPrepassView(const ERenderEye eye, const
 	m_renderContext->OMSetDepthStencilState(GET_DEPTH_STENCIL_STATE(bCompositeDepth, renderParams.bHasReversedDepth, bPrepassWriteDepth), 1);
 
 
-	if (renderParams.ProjectionMode == Projection_StereoReconstruction || (renderParams.bInvertLayerAlpha && !bCompositeDepth))
+	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
+	{
+		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		m_renderContext->VSSetShader(m_passthroughStereoVS.Get(), nullptr, 0);
+
+		m_renderContext->DrawIndexed(numIndices, 0, 0);
+	}
+	else if (renderParams.bInvertLayerAlpha && !bCompositeDepth)
 	{
 		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 		m_renderContext->VSSetShader(m_fullscreenQuadVS.Get(), nullptr, 0);
@@ -2333,7 +1948,7 @@ void PassthroughRendererDX11::RenderAlphaPrepassView(const ERenderEye eye, const
 
 
 
-void PassthroughRendererDX11::RenderAlphaTestPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderAlphaTestPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 
@@ -2414,7 +2029,7 @@ void PassthroughRendererDX11::RenderAlphaTestPrepassView(const ERenderEye eye, c
 
 
 // Renders all SteamVR rendermodels with passthrough projected on them.
-void PassthroughRendererDX11::RenderViewModelsForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderViewModelsForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -2492,7 +2107,7 @@ void PassthroughRendererDX11::RenderViewModelsForView(const ERenderEye eye, cons
 
 
 // Renders the main passthrough view.
-void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -2508,6 +2123,11 @@ void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const 
 
 	Config_Main& mainConf = m_configManager->GetConfig_Main();
 	Config_Stereo& stereoConf = m_configManager->GetConfig_Stereo();
+
+	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
+	{
+		m_renderContext->IASetInputLayout(nullptr);
+	}
 
 	ID3D11DepthStencilView* depthStencil = nullptr;
 
@@ -2568,58 +2188,56 @@ void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const 
 	const UINT strides[] = { sizeof(float) * 3 };
 	const UINT offsets[] = { 0 };
 
+	
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
 	{
-		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-		m_renderContext->VSSetShader(m_fullscreenQuadVS.Get(), nullptr, 0);
-
-		ID3D11ShaderResourceView* psSRVs[6];
-		m_renderContext->PSGetShaderResources(0, 2, psSRVs);
-
-		if (stereoConf.StereoCutoutEnabled && mainConf.EnableTemporalFiltering)
+		if (frameData.motionVectorMap.Get() != nullptr)
 		{
-			psSRVs[2] = viewData.passthroughCameraValidity.SRV.Get();
-			psSRVs[3] = viewData.passthroughDepthStencil[0].SRV.Get();
-			psSRVs[4] = viewData.passthroughDepthStencil[1].SRV.Get();
-			psSRVs[5] = m_cameraFilter[viewIndex][m_currentCameraFilterIndex == 0 ? 1 : 0].SRV.Get();
-
-			m_renderContext->PSSetShaderResources(0, 6, psSRVs);
-
-			m_renderContext->PSSetShader(m_fullscreenPassthroughCompositeTemporalPS.Get(), nullptr, 0);
-		}
-		else if (stereoConf.StereoCutoutEnabled)
-		{
-			psSRVs[2] = viewData.passthroughCameraValidity.SRV.Get();
-			psSRVs[3] = viewData.passthroughDepthStencil[0].SRV.Get();
-			psSRVs[4] = viewData.passthroughDepthStencil[1].SRV.Get();
-
-			m_renderContext->PSSetShaderResources(0, 5, psSRVs);
-
-			m_renderContext->PSSetShader(m_fullscreenPassthroughCompositePS.Get(), nullptr, 0);
-		}
-		else if (mainConf.EnableTemporalFiltering)
-		{
-			psSRVs[2] = viewData.passthroughCameraValidity.SRV.Get();
-			psSRVs[3] = viewData.passthroughDepthStencil[0].SRV.Get();
-			psSRVs[4] = m_cameraFilter[viewIndex][m_currentCameraFilterIndex == 0 ? 1 : 0].SRV.Get();
-
-			m_renderContext->PSSetShaderResources(0, 5, psSRVs);
-
-			m_renderContext->PSSetShader(m_fullscreenPassthroughTemporalPS.Get(), nullptr, 0);
+			ID3D11ShaderResourceView* vsSRVs[2] = { frameData.depthMap.Get(), frameData.motionVectorMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 2, vsSRVs);
 		}
 		else
 		{
-			psSRVs[2] = viewData.passthroughCameraValidity.SRV.Get();
-			psSRVs[3] = viewData.passthroughDepthStencil[0].SRV.Get();
+			ID3D11ShaderResourceView* vsSRVs[1] = { frameData.depthMap.Get() };
+			m_renderContext->VSSetShaderResources(0, 1, vsSRVs);
+		}
 
-			m_renderContext->PSSetShaderResources(0, 4, psSRVs);
+		if (mainConf.EnableTemporalFiltering)
+		{
+			ID3D11ShaderResourceView* psSRVs[3];
+			m_renderContext->PSGetShaderResources(0, 2, psSRVs);
 
-			m_renderContext->PSSetShader(m_fullscreenPassthroughPS.Get(), nullptr, 0);
+			psSRVs[2] = m_cameraFilter[viewIndex][m_currentCameraFilterIndex == 0 ? 1 : 0].SRV.Get();
+			m_renderContext->PSSetShaderResources(0, 3, psSRVs);
+		}
+
+		numIndices = (UINT)m_gridMesh.triangles.size() * 3;
+		m_renderContext->IASetInputLayout(m_inputLayout.Get());
+		m_renderContext->IASetVertexBuffers(0, 1, m_gridMeshVertexBuffer.GetAddressOf(), strides, offsets);
+		m_renderContext->IASetIndexBuffer(m_gridMeshIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+		m_renderContext->VSSetShader(m_passthroughStereoVS.Get(), nullptr, 0);
+
+		if (mainConf.CompositeStereoCameras && mainConf.EnableTemporalFiltering)
+		{
+			m_renderContext->PSSetShader(m_passthroughStereoCompositeTemporalPS.Get(), nullptr, 0);
+		}
+		else if (mainConf.CompositeStereoCameras)
+		{	
+			m_renderContext->PSSetShader(m_passthroughStereoCompositePS.Get(), nullptr, 0);
+		}
+		else if (mainConf.EnableTemporalFiltering)
+		{
+			m_renderContext->PSSetShader(m_passthroughTemporalPS.Get(), nullptr, 0);
+		}
+		else
+		{
+			m_renderContext->PSSetShader(m_passthroughPS.Get(), nullptr, 0);
 		}
 
 
-		m_renderContext->Draw(3, 0);
-
+		m_renderContext->DrawIndexed(numIndices, 0, 0);
 
 	}
 	else
@@ -2636,6 +2254,7 @@ void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const 
 		numIndices = (UINT)m_cylinderMesh.triangles.size() * 3;
 		m_renderContext->IASetVertexBuffers(0, 1, m_cylinderMeshVertexBuffer.GetAddressOf(), strides, offsets);
 		m_renderContext->IASetIndexBuffer(m_cylinderMeshIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+
 		m_renderContext->VSSetShader(m_passthroughVS.Get(), nullptr, 0);
 
 		m_renderContext->PSSetShader(mainConf.EnableTemporalFiltering ? m_passthroughTemporalPS.Get() : m_passthroughPS.Get(), nullptr, 0);
@@ -2649,7 +2268,7 @@ void PassthroughRendererDX11::RenderPassthroughView(const ERenderEye eye, const 
 
 
 // Renders a background cylinder behind any gaps.
-void PassthroughRendererDX11::RenderBackgroundForView(const ERenderEye eye,  const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame,  UINT numIndices, FrameRenderParameters& renderParams)
+void PassthroughRendererDX11::RenderBackgroundForView(const ERenderEye eye,  const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame,  UINT numIndices, FrameRenderParameters& renderParams)
 {
 	int swapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftFrameIndex : renderParams.RightFrameIndex;
 	int depthSwapchainIndex = (eye == RenderEye_Left) ? renderParams.LeftDepthIndex : renderParams.RightDepthIndex;
@@ -2860,7 +2479,7 @@ bool PassthroughRendererDX11::CreateSharedCameraTexture(HANDLE* sharedHandle, vo
 	HRESULT result = m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &cameraTexture.Texture);
 	if (result != S_OK)
 	{
-		g_logger->error("Failed to create shared texture: 0x{:x}", static_cast<uint32_t>(result));
+		g_logger->error("Failed to create shared camera texture: 0x{:x}", static_cast<uint32_t>(result));
 		return false;
 	}
 
@@ -2883,7 +2502,7 @@ bool PassthroughRendererDX11::CreateSharedCameraTexture(HANDLE* sharedHandle, vo
 	result = tempResource->GetSharedHandle(sharedHandle);
 	if (result != S_OK)
 	{
-		g_logger->error("Failed to create shared texture handle: 0x{:x}", static_cast<uint32_t>(result));
+		g_logger->error("Failed to create shared camera texture handle: 0x{:x}", static_cast<uint32_t>(result));
 		tempResource->Release();
 		return false;
 	}
@@ -2893,9 +2512,63 @@ bool PassthroughRendererDX11::CreateSharedCameraTexture(HANDLE* sharedHandle, vo
 	return true;
 }
 
-bool PassthroughRendererDX11::CreateSharedDisparityMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format)
+bool PassthroughRendererDX11::CreateSharedUVUndistortionTexture(HANDLE* sharedHandle, void** nativeTexture, VkExtent2D extent, VkFormat format)
 {
-	DX11UAVSRVTexture& dispMap = m_sharedDisparityMaps.emplace_back();
+	DX11SRVTexture& undistTexture = m_sharedUVUndistortionTexture;
+
+	D3D11_TEXTURE2D_DESC textureDesc{};
+	textureDesc.Format = VulkanImageFormatToDXGI(format);
+	textureDesc.Width = extent.width;
+	textureDesc.Height = extent.height;
+	textureDesc.ArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.SampleDesc.Quality = 0;
+	textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	textureDesc.Usage = D3D11_USAGE_DEFAULT;
+	textureDesc.CPUAccessFlags = 0;
+	textureDesc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+
+
+	HRESULT result = m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &undistTexture.Texture);
+	if (result != S_OK)
+	{
+		g_logger->error("Failed to create shared undistort texture: 0x{:x}", static_cast<uint32_t>(result));
+		return false;
+	}
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Format = textureDesc.Format;
+	srvDesc.Texture2D.MipLevels = 1;
+
+	if (FAILED(m_d3dDevice->CreateShaderResourceView(undistTexture.Texture.Get(), &srvDesc, &undistTexture.SRV)))
+	{
+		g_logger->error("Shared UV Undistortion CreateShaderResourceView error!");
+		return false;
+	}
+
+	*reinterpret_cast<ID3D11ShaderResourceView**>(nativeTexture) = undistTexture.SRV.Get();
+
+	IDXGIResource1* tempResource = NULL;
+	undistTexture.Texture->QueryInterface(IID_PPV_ARGS(&tempResource));
+
+	result = tempResource->GetSharedHandle(sharedHandle);
+	if (result != S_OK)
+	{
+		g_logger->error("Failed to create shared undistort texture handle: 0x{:x}", static_cast<uint32_t>(result));
+		tempResource->Release();
+		return false;
+	}
+
+	tempResource->Release();
+
+	return true;
+}
+
+bool PassthroughRendererDX11::CreateSharedDepthMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format)
+{
+	DX11UAVSRVTexture& depthMap = m_sharedDepthMaps.emplace_back();
 
 	D3D11_TEXTURE2D_DESC textureDesc{};
 	textureDesc.Format = VulkanImageFormatToDXGI(format);
@@ -2911,22 +2584,22 @@ bool PassthroughRendererDX11::CreateSharedDisparityMap(HANDLE* sharedHandle, voi
 	textureDesc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 
 
-	HRESULT result = m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &dispMap.Texture);
+	HRESULT result = m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &depthMap.Texture);
 	if (result != S_OK)
 	{
-		g_logger->error("Failed to create shared texture: 0x{:x}", static_cast<uint32_t>(result));
+		g_logger->error("Failed to create shared depth texture: 0x{:x}", static_cast<uint32_t>(result));
 		return false;
 	}
 
-	*reinterpret_cast<ID3D11Texture2D**>(nativeTexture) = dispMap.Texture.Get();
+	*reinterpret_cast<ID3D11Texture2D**>(nativeTexture) = depthMap.Texture.Get();
 
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 	uavDesc.Format = textureDesc.Format;
 	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
 
-	if (FAILED(m_d3dDevice->CreateUnorderedAccessView(dispMap.Texture.Get(), &uavDesc, &dispMap.UAV)))
+	if (FAILED(m_d3dDevice->CreateUnorderedAccessView(depthMap.Texture.Get(), &uavDesc, &depthMap.UAV)))
 	{
-		g_logger->error("Shared Disparity Map CreateUnorderedAccessView error!");
+		g_logger->error("Shared Depth Map CreateUnorderedAccessView error!");
 		return false;
 	}
 
@@ -2935,19 +2608,83 @@ bool PassthroughRendererDX11::CreateSharedDisparityMap(HANDLE* sharedHandle, voi
 	srvDesc.Format = textureDesc.Format;
 	srvDesc.Texture2D.MipLevels = 1;
 
-	if (FAILED(m_d3dDevice->CreateShaderResourceView(dispMap.Texture.Get(), &srvDesc, &dispMap.SRV)))
+	if (FAILED(m_d3dDevice->CreateShaderResourceView(depthMap.Texture.Get(), &srvDesc, &depthMap.SRV)))
 	{
-		g_logger->error("Shared Disparity Map CreateShaderResourceView error!");
+		g_logger->error("Shared Depth Map CreateShaderResourceView error!");
 		return false;
 	}
 
 	IDXGIResource1* tempResource = NULL;
-	dispMap.Texture->QueryInterface(IID_PPV_ARGS(&tempResource));
+	depthMap.Texture->QueryInterface(IID_PPV_ARGS(&tempResource));
 
 	result = tempResource->GetSharedHandle(sharedHandle);
 	if (result != S_OK)
 	{
-		g_logger->error("Failed to create shared texture handle: 0x{:x}", static_cast<uint32_t>(result));
+		g_logger->error("Failed to create shared depth texture handle: 0x{:x}", static_cast<uint32_t>(result));
+		tempResource->Release();
+		return false;
+	}
+
+	tempResource->Release();
+
+	return true;
+}
+
+bool PassthroughRendererDX11::CreateSharedMotionVectorTexture(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format)
+{
+	DX11UAVSRVTexture& textureMap = m_sharedMotionVectors.emplace_back();
+
+	D3D11_TEXTURE2D_DESC textureDesc{};
+	textureDesc.Format = VulkanImageFormatToDXGI(format);
+	textureDesc.Width = extent.width;
+	textureDesc.Height = extent.height;
+	textureDesc.ArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.SampleDesc.Quality = 0;
+	textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	textureDesc.Usage = D3D11_USAGE_DEFAULT;
+	textureDesc.CPUAccessFlags = 0;
+	textureDesc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+
+
+	HRESULT result = m_d3dDevice->CreateTexture2D(&textureDesc, nullptr, &textureMap.Texture);
+	if (result != S_OK)
+	{
+		g_logger->error("Failed to create shared motion vector texture: 0x{:x}", static_cast<uint32_t>(result));
+		return false;
+	}
+
+	*reinterpret_cast<ID3D11Texture2D**>(nativeTexture) = textureMap.Texture.Get();
+
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = textureDesc.Format;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+
+	if (FAILED(m_d3dDevice->CreateUnorderedAccessView(textureMap.Texture.Get(), &uavDesc, &textureMap.UAV)))
+	{
+		g_logger->error("Shared motion vector texture CreateUnorderedAccessView error!");
+		return false;
+	}
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Format = textureDesc.Format;
+	srvDesc.Texture2D.MipLevels = 1;
+
+	if (FAILED(m_d3dDevice->CreateShaderResourceView(textureMap.Texture.Get(), &srvDesc, &textureMap.SRV)))
+	{
+		g_logger->error("Shared motion vector texture CreateShaderResourceView error!");
+		return false;
+	}
+
+	IDXGIResource1* tempResource = NULL;
+	textureMap.Texture->QueryInterface(IID_PPV_ARGS(&tempResource));
+
+	result = tempResource->GetSharedHandle(sharedHandle);
+	if (result != S_OK)
+	{
+		g_logger->error("Failed to create shared motion vector texture handle: 0x{:x}", static_cast<uint32_t>(result));
 		tempResource->Release();
 		return false;
 	}
@@ -2960,5 +2697,8 @@ bool PassthroughRendererDX11::CreateSharedDisparityMap(HANDLE* sharedHandle, voi
 void PassthroughRendererDX11::DestroySharedTextures()
 {
 	m_sharedCameraTextures.clear();
-	m_sharedDisparityMaps.clear();
+	m_sharedDepthMaps.clear();
+	m_sharedMotionVectors.clear();
+	m_sharedUVUndistortionTexture.SRV.Reset();
+	m_sharedUVUndistortionTexture.Texture.Reset();
 }

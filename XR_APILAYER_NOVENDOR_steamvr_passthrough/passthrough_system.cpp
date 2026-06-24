@@ -11,9 +11,10 @@
 
 
 
-PassthroughSystem::PassthroughSystem(HMODULE dllModule, std::shared_ptr<ConfigManager> configManager, bool bIsInitialConfig)
+PassthroughSystem::PassthroughSystem(HMODULE dllModule, std::shared_ptr<ConfigManager> configManager, std::shared_ptr<HMDRenderParams> hmdRenderParams, bool bIsInitialConfig)
 	: m_dllModule(dllModule)
 	, m_configManager(configManager)
+	, m_hmdRenderParams(hmdRenderParams)
 	, m_bIsInitialConfig(bIsInitialConfig)
 {
 
@@ -36,7 +37,7 @@ PassthroughSystem::~PassthroughSystem()
 			m_cameraProvider == CameraProvider_Augmented ?
 			m_augmentedCameraManager : m_cameraManager;
 
-		cameraFrameManager->ReleaseCameraGPUFrame(m_heldCameraFrames.front());
+		cameraFrameManager->ReleaseCameraFrame(m_heldCameraFrames.front());
 		m_heldCameraFrames.pop_front();
 	}
 
@@ -221,7 +222,7 @@ bool PassthroughSystem::SetupProcessingPipeline()
 			m_cameraProvider == CameraProvider_Augmented ?
 			m_augmentedCameraManager : m_cameraManager;
 
-		cameraFrameManager->ReleaseCameraGPUFrame(m_heldCameraFrames.front());
+		cameraFrameManager->ReleaseCameraFrame(m_heldCameraFrames.front());
 		m_heldCameraFrames.pop_front();
 	}
 
@@ -333,11 +334,13 @@ bool PassthroughSystem::SetupProcessingPipeline()
 			return false;
 		}
 
-		m_depthReconstruction = std::make_shared<DepthReconstruction>(m_configManager, m_openVRManager, m_cameraManager, m_asyncRenderer);
+		bool bRunStereo = (m_projectionMode == Projection_StereoReconstruction);
+
+		m_depthReconstruction = std::make_shared<DepthReconstruction>(m_configManager, m_hmdRenderParams, m_cameraManager, m_asyncRenderer, bRunStereo);
 
 		if (m_cameraProvider == CameraProvider_Augmented)
 		{
-			m_augmentedDepthReconstruction = std::make_shared<DepthReconstruction>(m_configManager, m_openVRManager, m_augmentedCameraManager, m_asyncRenderer);
+			m_augmentedDepthReconstruction = std::make_shared<DepthReconstruction>(m_configManager, m_hmdRenderParams, m_augmentedCameraManager, m_asyncRenderer, bRunStereo);
 		}
 	}
 
@@ -354,7 +357,7 @@ void PassthroughSystem::ShutdownRenderer()
 			m_cameraProvider == CameraProvider_Augmented ?
 			m_augmentedCameraManager : m_cameraManager;
 
-		cameraFrameManager->ReleaseCameraGPUFrame(m_heldCameraFrames.front());
+		cameraFrameManager->ReleaseCameraFrame(m_heldCameraFrames.front());
 		m_heldCameraFrames.pop_front();
 	}
 
@@ -683,7 +686,7 @@ bool PassthroughSystem::RenderPassthroughOnAppLayer(const XrFrameEndInfo* frameE
 
 bool PassthroughSystem::RenderPassthrough2D(const XrFrameEndInfo* frameEndInfo, const uint32_t layerNum, FrameRenderParameters& renderParams, Config_Main& mainConf)
 {
-	FramePtr<CameraGPUFrame> gpuFrame = m_cameraManager->AcquireCameraGPUFrame();
+	FramePtr<CameraFrame> gpuFrame = m_cameraManager->AcquireCameraFrame();
 	if (!gpuFrame.HasFrame())
 	{
 		return false;
@@ -714,11 +717,11 @@ bool PassthroughSystem::RenderPassthrough2D(const XrFrameEndInfo* frameEndInfo, 
 	// TODO: Holds on to the last two frames. Ideally we should detect when the render is complete instead.
 	while (m_heldCameraFrames.size() >= 2)
 	{
-		m_cameraManager->ReleaseCameraGPUFrame(m_heldCameraFrames.front());
+		m_cameraManager->ReleaseCameraFrame(m_heldCameraFrames.front());
 		m_heldCameraFrames.pop_front();
 	}
 
-	std::shared_ptr<CameraGPUFrame> sharedGPUFrame = gpuFrame.AcquireManualRead();
+	std::shared_ptr<CameraFrame> sharedGPUFrame = gpuFrame.AcquireManualRead();
 	m_heldCameraFrames.push_back(sharedGPUFrame);
 
 	std::shared_ptr<DepthFrame> dummyDepthFrame;
@@ -760,7 +763,7 @@ bool PassthroughSystem::RenderPassthroughWithDepth(const XrFrameEndInfo* frameEn
 		m_cameraProvider == CameraProvider_Augmented ?
 		m_augmentedCameraManager : m_cameraManager;
 
-	FramePtr<CameraGPUFrame> gpuFrame = cameraFrameManager->AcquireCameraGPUFrame();
+	FramePtr<CameraFrame> gpuFrame = cameraFrameManager->AcquireCameraFrame();
 	if (!gpuFrame.HasFrame())
 	{
 		return false;
@@ -798,14 +801,14 @@ bool PassthroughSystem::RenderPassthroughWithDepth(const XrFrameEndInfo* frameEn
 	// TODO: Holds on to the last two frames. Ideally we should detect when the render is complete instead.
 	while (m_heldCameraFrames.size() >= 2)
 	{
-		cameraFrameManager->ReleaseCameraGPUFrame(m_heldCameraFrames.front());
+		cameraFrameManager->ReleaseCameraFrame(m_heldCameraFrames.front());
 		m_heldCameraFrames.pop_front();
 
 		m_depthReconstruction->ReleaseDepthFrame(m_heldDepthFrames.front());
 		m_heldDepthFrames.pop_front();
 	}
 
-	std::shared_ptr<CameraGPUFrame> sharedGPUFrame = gpuFrame.AcquireManualRead();
+	std::shared_ptr<CameraFrame> sharedGPUFrame = gpuFrame.AcquireManualRead();
 	m_heldCameraFrames.push_back(sharedGPUFrame);
 
 	std::shared_ptr<DepthFrame> sharedDepthFrame = depthFrame.AcquireManualRead();
@@ -892,7 +895,7 @@ void PassthroughSystem::OnPostRenderFrame(bool bDidRender, bool bInhibitIdle)
 	}
 }
 
-void PassthroughSystem::CalculateFrameProjection(std::shared_ptr<CameraGPUFrame> cameraFrame, std::shared_ptr<DepthFrame> depthFrame, const XrCompositionLayerProjection& layer, FrameRenderParameters& renderParams)
+void PassthroughSystem::CalculateFrameProjection(std::shared_ptr<CameraFrame> cameraFrame, std::shared_ptr<DepthFrame> depthFrame, const XrCompositionLayerProjection& layer, FrameRenderParameters& renderParams)
 {
 	CalculateHMDProjectionForEye(RenderEye_Left, layer, renderParams);
 	CalculateHMDProjectionForEye(RenderEye_Right, layer, renderParams);
@@ -931,7 +934,7 @@ void PassthroughSystem::CalculateFrameProjection(std::shared_ptr<CameraGPUFrame>
 		}
 
 		m_currentCameraFrame_CameraLeft = renderParams.CameraLeft;
-		m_currentCameraFrame_CameraRight= renderParams.CameraRight;	
+		m_currentCameraFrame_CameraRight = renderParams.CameraRight;	
 
 		m_lastCameraFrame_HMDEyeLeft = m_currentCameraFrame_HMDEyeLeft;
 		m_lastCameraFrame_HMDEyeRight = m_currentCameraFrame_HMDEyeRight;
@@ -1017,12 +1020,12 @@ void PassthroughSystem::CalculateHMDProjectionForEye(const ERenderEye eye, const
 		hmdProjection.m[13] *= -1;
 	}
 
-	ProjectedView& hmdView = (eye == RenderEye_Left) ? renderParams.HMDEyeLeft : renderParams.HMDEyeRight;
+	ProjectedViewNDC& hmdView = (eye == RenderEye_Left) ? renderParams.HMDEyeLeft : renderParams.HMDEyeRight;
 
 	XrMatrix4x4f hmdWorldToView = GetHMDWorldToViewMatrix(eye, layer, renderParams.ReferenceSpace);
 
 	XrMatrix4x4f_Invert(&hmdView.ViewToWorld, &hmdWorldToView);
-	XrMatrix4x4f_Multiply(&hmdView.WorldToProjection, &hmdProjection, &hmdWorldToView);
+	XrMatrix4x4f_Multiply(&hmdView.WorldToProjectionNDC, &hmdProjection, &hmdWorldToView);
 }
 
 // Constructs a matrix from the roomscale origin to the HMD eye pose.

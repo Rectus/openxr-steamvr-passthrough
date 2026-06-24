@@ -29,6 +29,7 @@
 #include "pathutil.h"
 #include "passthrough_system.h"
 #include "config_manager.h"
+#include "hmd_render_params.h"
 #include <util.h>
 #include <map>
 #include <queue>
@@ -172,7 +173,8 @@ namespace
 				g_logger->info("Automatic settings menu launch disabled");
 			}
 
-			m_passthroughSystem = std::make_unique<PassthroughSystem>(g_dllModule, m_configManager, bIsInitialConfig);
+			m_hmdRenderParams = std::make_shared<HMDRenderParams>();
+			m_passthroughSystem = std::make_unique<PassthroughSystem>(g_dllModule, m_configManager, m_hmdRenderParams, bIsInitialConfig);
 			m_passthroughSystem->SetExtensions(m_extensionData);
 
 			ClientData& data = m_passthroughSystem->GetMenuClientData();
@@ -456,7 +458,7 @@ namespace
 				{
 					g_logger->error("Loading failed, not attaching to session!");
 				}
-				else if (isSystemHandled(createInfo->systemId) && !isCurrentSession(*session))
+				else if (IsSystemHandled(createInfo->systemId) && !IsCurrentSession(*session))
 				{
 
 					m_currentInstance = instance;
@@ -481,12 +483,17 @@ namespace
 
 		XrResult xrDestroySession(XrSession session)
 		{
-			if (isCurrentSession(session))
+			if (IsCurrentSession(session))
 			{
 				g_logger->info("Passthrough session ending...");
 
 				m_passthroughSystem->ShutdownRenderer();
 
+				if(m_bHasViewRefSpace)
+				{
+					OpenXrApi::xrDestroySpace(m_viewRefSpace);
+					m_bHasViewRefSpace = false;
+				}
 				m_currentSession = XR_NULL_HANDLE;
 				m_currentInstance = XR_NULL_HANDLE;
 			}
@@ -503,7 +510,7 @@ namespace
 			const XrResult result = OpenXrApi::xrEnumerateEnvironmentBlendModes(instance, systemId, viewConfigurationType, environmentBlendModeCapacityInput, environmentBlendModeCountOutput, environmentBlendModes);
 
 			// Ignore adding modes if not a regular stereo view.
-			if (!isSystemHandled(systemId) || !m_bSuccessfullyLoaded || !XR_SUCCEEDED(result) || viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
+			if (!IsSystemHandled(systemId) || !m_bSuccessfullyLoaded || !XR_SUCCEEDED(result) || viewConfigurationType != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)
 			{
 				return result;
 			}
@@ -596,7 +603,7 @@ namespace
 
 		XrResult xrCreateReferenceSpace(XrSession session, const XrReferenceSpaceCreateInfo* createInfo, XrSpace* space) 
 		{
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				return OpenXrApi::xrCreateReferenceSpace(session, createInfo, space);
 			}
@@ -621,7 +628,7 @@ namespace
 
 		XrResult xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* createInfo, XrSwapchain* swapchain)
 		{
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				return OpenXrApi::xrCreateSwapchain(session, createInfo, swapchain);
 			}
@@ -787,13 +794,127 @@ namespace
 		}
 
 
+		void UpdateHMDRenderParams(const XrView* viewLeft, const XrView* viewRight, const XrTime displayTime)
+		{
+			float farZ = m_configManager->GetConfig_Main().ProjectionDistanceFar;
+			float nearZ = NEAR_PROJECTION_DISTANCE;
+
+			XrMatrix4x4f hmdProjection;
+			XrMatrix4x4f_CreateProjectionFov(&hmdProjection, GRAPHICS_D3D, viewLeft->fov, farZ, nearZ);
+			hmdProjection.m[10] = (nearZ) / (farZ - nearZ);
+			hmdProjection.m[14] = (farZ * nearZ) / (farZ - nearZ);
+
+			m_hmdRenderParams->SetHMDViewToProjectionNDCMatrix(hmdProjection, RenderEye_Left);
+
+			hmdProjection.m[0] = -hmdProjection.m[0] / 2.0f;
+			hmdProjection.m[5] = hmdProjection.m[5] / 2.0f;
+			hmdProjection.m[8] = hmdProjection.m[8] / 2.0f + 0.5f;
+			hmdProjection.m[9] = -hmdProjection.m[9] - 0.5f;
+
+			hmdProjection.m[10] = 0;
+			hmdProjection.m[14] = nearZ;
+
+			m_hmdRenderParams->SetHMDViewToProjectionInfNormMatrix(hmdProjection, RenderEye_Left);
+
+
+			XrMatrix4x4f_CreateProjectionFov(&hmdProjection, GRAPHICS_D3D, viewRight->fov, farZ, nearZ);
+			hmdProjection.m[10] = (nearZ) / (farZ - nearZ);
+			hmdProjection.m[14] = (farZ * nearZ) / (farZ - nearZ);
+
+			m_hmdRenderParams->SetHMDViewToProjectionNDCMatrix(hmdProjection, RenderEye_Right);
+
+			hmdProjection.m[0] = -hmdProjection.m[0] / 2.0f;
+			hmdProjection.m[5] = hmdProjection.m[5] / 2.0f;
+			hmdProjection.m[8] = hmdProjection.m[8] / 2.0f - 0.5f;
+			hmdProjection.m[9] = hmdProjection.m[9] - 0.5f;
+
+			hmdProjection.m[10] = 0;
+			hmdProjection.m[14] = nearZ;
+
+			m_hmdRenderParams->SetHMDViewToProjectionInfNormMatrix(hmdProjection, RenderEye_Right);
+
+
+			// We need the head to HMD eye transform. The application might not create the appropriate space, so create it manually to be sure.
+
+			if (!m_bHasViewRefSpace)
+			{
+				XrReferenceSpaceCreateInfo createInfo{ XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
+				createInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+				createInfo.poseInReferenceSpace.orientation.w = 1.0;
+
+				if (XR_SUCCEEDED(OpenXrApi::xrCreateReferenceSpace(m_currentSession, &createInfo, &m_viewRefSpace)))
+				{
+					m_bHasViewRefSpace = true;
+				}
+				else
+				{
+					g_logger->error("Failed to create view reference space!");
+					return;
+				}
+			}
+
+			XrViewLocateInfo viewLocateInfo{ XR_TYPE_VIEW_LOCATE_INFO };
+			viewLocateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+			viewLocateInfo.space = m_viewRefSpace;
+			viewLocateInfo.displayTime = displayTime;
+
+			XrViewState viewState{ XR_TYPE_VIEW_STATE };
+			uint32_t viewCountOutput; 
+			XrView views[2] = { {XR_TYPE_VIEW}, {XR_TYPE_VIEW} };
+
+			if (XR_SUCCEEDED(OpenXrApi::xrLocateViews(m_currentSession, &viewLocateInfo, &viewState, 2, &viewCountOutput, views)))
+			{
+				if (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT &&
+					viewState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)
+				{
+					XrMatrix4x4f hmdViewToHead, hmdHeadToView;
+					XrVector3f scale = { 1, 1, 1 };
+
+					XrMatrix4x4f_CreateTranslationRotationScale(&hmdViewToHead, &views[0].pose.position, &views[0].pose.orientation, &scale);
+					XrMatrix4x4f_Invert(&hmdHeadToView, &hmdViewToHead);
+
+					m_hmdRenderParams->SetHMDHeadToViewMatrix(hmdHeadToView, RenderEye_Left);
+
+
+					XrMatrix4x4f_CreateTranslationRotationScale(&hmdViewToHead, &views[1].pose.position, &views[1].pose.orientation, &scale);
+					XrMatrix4x4f_Invert(&hmdHeadToView, &hmdViewToHead);
+
+					m_hmdRenderParams->SetHMDHeadToViewMatrix(hmdHeadToView, RenderEye_Right);
+
+					m_hmdRenderParams->SetValid();
+				}
+			}
+			else
+			{
+				g_logger->error("Failed to locate view reference space!");
+			}
+		}
+
+
+		XrResult xrLocateViews(XrSession session, const XrViewLocateInfo* viewLocateInfo, XrViewState* viewState,
+			uint32_t viewCapacityInput, uint32_t* viewCountOutput, XrView* views)
+		{
+			XrResult result = OpenXrApi::xrLocateViews(session, viewLocateInfo, viewState, viewCapacityInput, viewCountOutput, views);
+
+			// Get the HMD FoV as early as possible, but prefer the FoV submitted from the application
+			if (IsCurrentSession(session) && 
+				viewLocateInfo->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO &&
+				!m_hmdRenderParams->IsValid() && viewCapacityInput >= 2 && views != nullptr)
+			{
+				UpdateHMDRenderParams(&views[0], &views[1], viewLocateInfo->displayTime);
+			}
+
+			return result;
+		}
+
+
 		XrResult xrBeginFrame(XrSession session, const XrFrameBeginInfo* frameBeginInfo)
 		{
-			m_bUsePassthrough = isCurrentSession(session) && m_configManager->GetConfig_Main().EnablePassthrough;
+			m_bUsePassthrough = IsCurrentSession(session) && m_configManager->GetConfig_Main().EnablePassthrough;
 
 			XrResult result = OpenXrApi::xrBeginFrame(session, frameBeginInfo);
 
-			if (isCurrentSession(session) && result == XR_SUCCESS)
+			if (IsCurrentSession(session) && result == XR_SUCCESS)
 			{
 				m_bBeginframeCalled = true;
 			}
@@ -1016,7 +1137,7 @@ namespace
 		
 		XrResult xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) 
 		{
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				// Strip out blend mode even when we aren't handling the session.
 				XrFrameEndInfo modifiedFrameEndInfo = *frameEndInfo;
@@ -1044,7 +1165,7 @@ namespace
 				return OpenXrApi::xrEndFrame(session, &modifiedFrameEndInfo);
 			}
 
-
+			
 			m_passthroughSystem->OnPreRenderFrame(frameEndInfo);
 
 
@@ -1084,6 +1205,9 @@ namespace
 					else if (frameEndInfo->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION)
 					{
 						auto layer = reinterpret_cast<const XrCompositionLayerProjection*>(frameEndInfo->layers[i]);
+
+						UpdateHMDRenderParams(reinterpret_cast<const XrView*>(& layer->views[0]), reinterpret_cast<const XrView*>(&layer->views[1]), frameEndInfo->displayTime);
+
 
 						bool bCanRenderDirect = IsBlendModeEnabled(frameEndInfo->environmentBlendMode, layer);
 						bool bCanRenderFBPassthrough = bHasUnderlayLayer && frameEndInfo->layers[i]->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -1171,7 +1295,7 @@ namespace
 				return XR_ERROR_RUNTIME_FAILURE;
 			}
 
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				g_logger->error("xrSetEnvironmentDepthEstimationVARJO called on untracked session!");
 				return XR_ERROR_HANDLE_INVALID;
@@ -1208,7 +1332,7 @@ namespace
 				return XR_ERROR_RUNTIME_FAILURE;
 			}
 
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				g_logger->error("xrGetPassthroughCameraStateANDROID called on untracked session!");
 				return XR_ERROR_HANDLE_INVALID;
@@ -1252,7 +1376,7 @@ namespace
 				return XR_ERROR_RUNTIME_FAILURE;
 			}
 
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				g_logger->error("xrCreatePassthroughFB called on untracked session!");
 				return XR_ERROR_HANDLE_INVALID;
@@ -1347,7 +1471,7 @@ namespace
 				return XR_ERROR_RUNTIME_FAILURE;
 			}
 
-			if (!isCurrentSession(session))
+			if (!IsCurrentSession(session))
 			{
 				g_logger->error("xrCreatePassthroughLayerFB called on untracked session!");
 				return XR_ERROR_HANDLE_INVALID;
@@ -1559,8 +1683,8 @@ namespace
 
 		private:
 
-		bool isSystemHandled(XrSystemId systemId) const { return systemId == m_systemId; }
-		bool isCurrentSession(XrSession session) const { return session == m_currentSession; }
+		bool IsSystemHandled(XrSystemId systemId) const { return systemId == m_systemId; }
+		bool IsCurrentSession(XrSession session) const { return session == m_currentSession; }
 
 		XrInstance m_currentInstance{XR_NULL_HANDLE};
 		XrSystemId m_systemId{XR_NULL_SYSTEM_ID};
@@ -1568,6 +1692,7 @@ namespace
 
 		std::unique_ptr<PassthroughSystem> m_passthroughSystem;
 		std::shared_ptr<ConfigManager> m_configManager;
+		std::shared_ptr<HMDRenderParams> m_hmdRenderParams;
 
 		bool m_bSuccessfullyLoaded = false;
 		bool m_bUsePassthrough = false;
@@ -1580,6 +1705,9 @@ namespace
 
 		XrSwapchain m_depthSwapChainLeft{ XR_NULL_HANDLE };
 		XrSwapchain m_depthSwapChainRight{ XR_NULL_HANDLE };
+
+		XrSpace m_viewRefSpace{};
+		bool m_bHasViewRefSpace = false;
 
 		std::map<XrSpace, XrReferenceSpaceCreateInfo> m_refSpaces{};
 		std::map<XrSwapchain, XrSwapchainCreateInfo> m_swapchainProperties{};

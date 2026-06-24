@@ -71,25 +71,26 @@ struct alignas(16) CSConstantBuffer
 
 struct alignas(16) VSPassConstantBuffer
 {
-	XrMatrix4x4f worldToCameraFrameProjectionLeft;
-	XrMatrix4x4f worldToCameraFrameProjectionRight;
-	XrMatrix4x4f depthFrameViewToWorldLeft;
-	XrMatrix4x4f depthFrameViewToWorldRight;
+	XrMatrix4x4f worldToCameraFrameProjectionUVNormLeft;
+	XrMatrix4x4f worldToCameraFrameProjectionUVNormRight;
+	XrMatrix4x4f depthFrameProjectionToWorldLeft;
+	XrMatrix4x4f depthFrameProjectionToWorldRight;
 
-	XrMatrix4x4f disparityToDepth;
-	uint32_t disparityTextureSize[2];
-	float minDisparity;
-	float maxDisparity;
-	float disparityDownscaleFactor;
+	uint32_t depthTextureSize[2];
+	float depthDownscaleFactor;
 	float cutoutFactor;
 	float cutoutOffset;
 	float cutoutFilterWidth;
-	int32_t disparityFilterWidth;
-	float disparityFilterConfidenceCutout;
+	int32_t depthFilterWidth;
+	float depthFilterConfidenceCutout;
 	uint32_t bFindDiscontinuities;
 	uint32_t bUseDisparityTemporalFilter;
 	float depthFoldStrength;
 	float depthFoldTreshold;
+	float occlusionSampleOffsetFactor;
+	int32_t occlusionSampleOffsetBorderShift;
+	uint32_t bUseMotionVectors;
+	float motionVectorTimeFactor;
 };
 
 struct alignas(16) VSViewConstantBuffer
@@ -98,7 +99,7 @@ struct alignas(16) VSViewConstantBuffer
 	XrMatrix4x4f HMDProjectionToWorld;
 	XrMatrix4x4f prevHMDFrame_WorldToHMDProjection;
 	XrMatrix4x4f prevCameraFrame_WorldToHMDProjection;
-	XrVector4f disparityUVBounds;
+	XrVector4f depthUVBounds;
 	XrVector3f projectionOriginWorld;
 	float projectionDistance;
 	float floorHeightOffset;
@@ -113,8 +114,8 @@ struct alignas(16) VSMeshConstantBuffer
 
 struct alignas(16) PSPassConstantBuffer
 {
-	XrMatrix4x4f worldToCameraFrameProjectionLeft;
-	XrMatrix4x4f worldToCameraFrameProjectionRight;
+	XrMatrix4x4f worldToCameraFrameProjectionUVNormLeft;
+	XrMatrix4x4f worldToCameraFrameProjectionUVNormRight;
 
 	XrVector2f depthRange;
 	XrVector2f depthCutoffRange;
@@ -128,12 +129,8 @@ struct alignas(16) PSPassConstantBuffer
 	int32_t temporalFilteringSampling;
 	float temporalFilteringFactor;
 	float temporalFilteringColorRangeCutoff;
-	float cutoutCombineFactor;
-	float depthTemporalFilterFactor;
-	float depthTemporalFilterDistance;
-	float depthContourStrength;
-	float depthContourTreshold;
-	int32_t depthContourFilterWidth;
+	float cameraCombineFactor;
+	float cameraCombineExponent;
 	uint32_t debugOverlay;
 	uint32_t bDoColorAdjustment;
 	uint32_t bDebugDepth;
@@ -152,9 +149,10 @@ struct alignas(16) PSViewConstantBuffer
 	XrMatrix4x4f HMDProjectionToWorld;
 	XrMatrix4x4f prevHMDFrame_WorldToHMDProjection;
 	XrMatrix4x4f prevCameraFrame_WorldToHMDProjection;
-
+	
 	XrVector4f frameUVBounds;
 	XrVector4f crossUVBounds;
+	XrVector4f depthUVBounds;
 	XrVector4f prepassUVBounds;
 	uint32_t rtArrayIndex;
 	int32_t cameraViewIndex;
@@ -194,6 +192,13 @@ struct DX11RenderTexture
 struct DX11UAVSRVTexture
 {
 	ComPtr<ID3D11Texture2D> Texture;
+	ComPtr<ID3D11UnorderedAccessView> UAV;
+	ComPtr<ID3D11ShaderResourceView> SRV;
+};
+
+struct DX11UAVSRVTexture3D
+{
+	ComPtr<ID3D11Texture3D> Texture;
 	ComPtr<ID3D11UnorderedAccessView> UAV;
 	ComPtr<ID3D11ShaderResourceView> SRV;
 };
@@ -247,8 +252,8 @@ struct DX11ViewData
 	DX11RenderTexture renderTarget;
 	DX11TemporaryRenderTarget temporaryRenderTarget;
 
-	DX11DepthStencilTexture passthroughDepthStencil[2];
-	DX11RenderTexture passthroughCameraValidity;
+	//DX11DepthStencilTexture passthroughDepthMap;
+	//DX11RenderTexture passthroughDepthMetadata;
 };
 
 
@@ -269,8 +274,8 @@ struct DX11FrameData
 	ComPtr<ID3D11Buffer> psPassConstantBuffer;
 	ComPtr<ID3D11Buffer> psMaskedConstantBuffer;
 
-	DX11UAVSRVTexture disparityMap;
-	DX11UAVSRVTexture disparityFilter;
+	ComPtr<ID3D11ShaderResourceView> depthMap;
+	ComPtr<ID3D11ShaderResourceView> motionVectorMap;
 };
 
 
@@ -282,13 +287,15 @@ public:
 	virtual bool InitRenderer() = 0;
 	virtual void InitRenderTarget(const ERenderEye eye, void* rendertarget, const uint32_t imageIndex, const XrSwapchainCreateInfo& swapchainInfo, const XrSwapchain swapchain) = 0;
 	virtual void InitDepthBuffer(const ERenderEye eye, void* depthBuffer, const uint32_t imageIndex, const XrSwapchainCreateInfo& swapchainInfo, const XrSwapchain swapchain) {}
-	virtual void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams) = 0;
+	virtual void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams) = 0;
 	virtual void* GetRenderDevice() = 0;
 	virtual uint64_t GetRenderDeviceLUID() { return 0; };
 	virtual bool DownloadTextureToCPU(void* textureSRV, const uint32_t width, const uint32_t height, const uint32_t bufferSize, uint8_t* buffer) { return false; }
 	virtual std::shared_timed_mutex& GetAccessMutex() = 0;
 	virtual bool CreateSharedCameraTexture(HANDLE* sharedHandle, void** nativeTexture, VkExtent2D extent, VkFormat format) { return false; };
-	virtual bool CreateSharedDisparityMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format) { return false; };
+	virtual bool CreateSharedUVUndistortionTexture(HANDLE* sharedHandle, void** nativeTexture, VkExtent2D extent, VkFormat format) { return false; };
+	virtual bool CreateSharedDepthMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format) { return false; };
+	virtual bool CreateSharedMotionVectorTexture(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format) { return false; };
 	virtual void DestroySharedTextures() { };
 };
 
@@ -303,12 +310,14 @@ public:
 	void InitRenderTarget(const ERenderEye eye, void* rendertarget, const uint32_t imageIndex, const XrSwapchainCreateInfo& swapchainInfo, const XrSwapchain swapchain);
 	void InitDepthBuffer(const ERenderEye eye, void* depthBuffer, const uint32_t imageIndex, const XrSwapchainCreateInfo& swapchainInfo, const XrSwapchain swapchain);
 
-	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
+	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
 	void* GetRenderDevice();
 	uint64_t GetRenderDeviceLUID();
 	std::shared_timed_mutex& GetAccessMutex() { return m_accessRendererMutex; }
 	bool CreateSharedCameraTexture(HANDLE* sharedHandle, void** nativeTexture, VkExtent2D extent, VkFormat format);
-	bool CreateSharedDisparityMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format);
+	bool CreateSharedUVUndistortionTexture(HANDLE* sharedHandle, void** nativeTexture, VkExtent2D extent, VkFormat format);
+	bool CreateSharedDepthMap(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format);
+	bool CreateSharedMotionVectorTexture(HANDLE* sharedHandle, void* nativeTexture, VkExtent2D extent, VkFormat format);
 	void DestroySharedTextures();
 
 protected:
@@ -316,30 +325,29 @@ protected:
 	void SetupDebugTexture(DebugTexture& texture);
 	bool CheckInitViewData(const uint32_t viewIndex, const uint32_t swapchainIndex);
 	bool CheckInitFrameData(const uint32_t imageIndex);
-	void SetupDisparityFilter(uint32_t width, uint32_t height);
-	void SetupPassthroughDepthStencil(uint32_t viewIndex, uint32_t swapchainIndex, uint32_t width, uint32_t height);
-	void SetupUVDistortionMap(UVDistortionParameters& distortionParams);
+	//void SetupDepthFilter(uint32_t width, uint32_t height);
+	//void SetupPassthroughDepthMap(uint32_t viewIndex, uint32_t swapchainIndex, uint32_t width, uint32_t height);
 	DX11TemporaryRenderTarget& GetTemporaryRenderTarget(const uint32_t swapchainIndex, const uint32_t eyeIndex);
 	void GenerateMesh();
-	void GenerateDepthMesh(uint32_t width, uint32_t height);
+	void GenerateDepthMesh(uint32_t width, uint32_t height, float pixelOffset);
 	void SetupTemporalUAV(const uint32_t viewIndex, const uint32_t swapchainIndex, const uint32_t width, const uint32_t height);
 	void UpdateRenderModels(const FrameRenderParameters& renderParams);
 
-	void RenderSetupView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, FrameRenderParameters& renderParams);
+	void RenderSetupView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, FrameRenderParameters& renderParams);
 
-	void RenderDepthPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	//void RenderDepthPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 
-	void RenderMaskedPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderMaskedPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 	
-	void RenderAlphaPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame,  UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderAlphaPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame,  UINT numIndices, FrameRenderParameters& renderParams);
 
-	void RenderAlphaTestPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderAlphaTestPrepassView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 
-	void RenderViewModelsForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderViewModelsForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 
-	void RenderPassthroughView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderPassthroughView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 
-	void RenderBackgroundForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
+	void RenderBackgroundForView(const ERenderEye eye, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, std::shared_ptr<DepthFrame> depthFrame, UINT numIndices, FrameRenderParameters& renderParams);
 
 	void RenderDebugView(const ERenderEye eye, const XrCompositionLayerProjection* layer, FrameRenderParameters& renderParams);
 
@@ -367,7 +375,9 @@ protected:
 	std::vector<DX11ViewDepthData> m_viewDepthData[2];
 	std::vector<DX11FrameData> m_frameData;
 	std::vector<DX11SRVTexture> m_sharedCameraTextures;
-	std::vector<DX11UAVSRVTexture> m_sharedDisparityMaps;
+	DX11SRVTexture m_sharedUVUndistortionTexture;
+	std::vector<DX11UAVSRVTexture> m_sharedDepthMaps;
+	std::vector<DX11UAVSRVTexture> m_sharedMotionVectors;
 	
 
 	DX11UAVSRVTexture m_cameraFilter[2][2];
@@ -387,17 +397,13 @@ protected:
 
 	ComPtr<ID3D11PixelShader> m_passthroughPS;
 	ComPtr<ID3D11PixelShader> m_passthroughTemporalPS;
+	ComPtr<ID3D11PixelShader> m_passthroughStereoCompositePS;
+	ComPtr<ID3D11PixelShader> m_passthroughStereoCompositeTemporalPS;
 	ComPtr<ID3D11PixelShader> m_alphaTestPS;
 	ComPtr<ID3D11PixelShader> m_alphaPrepassPS;
 	ComPtr<ID3D11PixelShader> m_maskedAlphaPrepassPS;
-	ComPtr<ID3D11PixelShader> m_maskedAlphaPrepassFullscreenPS;
 	ComPtr<ID3D11PixelShader> m_maskedAlphaCopyPS;
 	ComPtr<ID3D11PixelShader> m_depthWritePS;
-	ComPtr<ID3D11PixelShader> m_depthWriteTemporalPS;
-	ComPtr<ID3D11PixelShader> m_fullscreenPassthroughPS;
-	ComPtr<ID3D11PixelShader> m_fullscreenPassthroughTemporalPS;
-	ComPtr<ID3D11PixelShader> m_fullscreenPassthroughCompositePS;
-	ComPtr<ID3D11PixelShader> m_fullscreenPassthroughCompositeTemporalPS;
 	ComPtr<ID3D11PixelShader> m_debugAlphaToColorPS;
 	ComPtr<ID3D11PixelShader> m_debugDepthToColorPS;
 
@@ -431,10 +437,7 @@ protected:
 	ESelectedDebugTexture m_selectedDebugTexture;
 
 	ComPtr<ID3D11Texture2D> m_disparityMapUploadTexture;
-	uint32_t m_disparityMapWidth;
-
-	DX11SRVTexture m_uvDistortionMap;
-	float m_fovScale;
+	uint32_t m_depthMapWidth;
 
 	ComPtr<ID3D11InputLayout> m_inputLayout;
 	
@@ -461,7 +464,7 @@ public:
 
 	bool InitRenderer();
 	
-	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
+	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
 	bool DownloadTextureToCPU(void* textureSRV, const uint32_t width, const uint32_t height, const uint32_t bufferSize, uint8_t* buffer);
 
 private:
@@ -562,7 +565,7 @@ public:
 
 	bool InitRenderer();
 	void InitRenderTarget(const ERenderEye eye, void* rendertarget, const uint32_t imageIndex, const XrSwapchainCreateInfo& swapchainInfo, const XrSwapchain swapchain);
-	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
+	void RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams);
 	void* GetRenderDevice();
 	std::shared_timed_mutex& GetAccessMutex() { return m_accessRendererMutex; }
 
@@ -579,8 +582,8 @@ private:
 	bool UpdateCameraFrameResource(VkCommandBuffer commandBuffer, int frameIndex, void* frameResource, VkExtent2D frameSize);
 	void UpdateDescriptorSets(VkCommandBuffer commandBuffer, int swapchainIndex, const XrCompositionLayerProjection* layer, EPassthroughBlendMode blendMode);
 
-	void RenderPassthroughView(const ERenderEye eye, const int32_t imageIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams);
-	void RenderMaskedPrepassView(const ERenderEye eye, const int32_t imageIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams);
+	void RenderPassthroughView(const ERenderEye eye, const int32_t imageIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams);
+	void RenderMaskedPrepassView(const ERenderEye eye, const int32_t imageIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams);
 
 	std::shared_ptr<ConfigManager> m_configManager;
 	std::shared_timed_mutex m_accessRendererMutex;

@@ -28,7 +28,7 @@ float main(VS_OUTPUT input) : SV_TARGET
 
 	if (g_bMaskedUseCamera)
 	{
-        float2 outUvs = Remap(input.cameraReprojectedPos.xy / input.cameraReprojectedPos.w, -1.0, 1.0, g_uvBounds.xy, g_uvBounds.zw);
+        float2 outUvs = input.cameraReprojectedUVs.xy / input.cameraReprojectedUVs.w;
 
         outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
 

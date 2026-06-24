@@ -24,16 +24,16 @@ uint64_t GetSytemTickFrequency()
 	return systemTickFrequency;
 }
 
-double GetPerfTimeDiffSeconds(const uint64_t first, const uint64_t second)
+double GetPerfTimeDiffSeconds(const uint64_t startTime, const uint64_t endTime)
 {
-	if (second < first)
+	if (endTime < startTime)
 	{
-		uint64_t ticks = (first - second);
+		uint64_t ticks = (startTime - endTime);
 		return -(double)ticks / (double)systemTickFrequency;
 	}
 	else
 	{
-		uint64_t ticks = (second - first);
+		uint64_t ticks = (endTime - startTime);
 		return (double)ticks / (double)systemTickFrequency;
 	}
 }

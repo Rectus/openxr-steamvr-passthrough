@@ -23,8 +23,7 @@ CameraManagerOpenCV::CameraManagerOpenCV(std::shared_ptr<IPassthroughRenderer> i
     , m_useAlternateProjectionCalc(false)
     , m_videoCapture()
     , m_bIsAugmented(bIsAugmented)
-    , m_gpuFrameQueue(4)
-    , m_cpuFrameQueue(3)
+    , m_frameQueue(5)
 {
 }
 
@@ -221,14 +220,14 @@ XrMatrix4x4f CameraManagerOpenCV::GetLeftToRightCameraTransform() const
     Config_Camera& cameraConf = m_configManager->GetConfig_Camera();
 
     XrMatrix4x4f result, camera0Pose, camera1Pose, transMatrix, rotMatrix, temp;
-
+    // TODO remove negation
     XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.Camera0_Translation[0], -cameraConf.Camera0_Translation[1], -cameraConf.Camera0_Translation[2]);
-    XrMatrix4x4f_CreateRotation(&rotMatrix, -cameraConf.Camera0_Rotation[0], -cameraConf.Camera0_Rotation[1], -cameraConf.Camera0_Rotation[2]);
+    rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.Camera0_Rotation[0], -cameraConf.Camera0_Rotation[1], -cameraConf.Camera0_Rotation[2]));
 
     XrMatrix4x4f_Multiply(&camera0Pose, &rotMatrix, &transMatrix);
 
     XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.Camera1_Translation[0], -cameraConf.Camera1_Translation[1], -cameraConf.Camera1_Translation[2]);
-    XrMatrix4x4f_CreateRotation(&rotMatrix, -cameraConf.Camera1_Rotation[0], -cameraConf.Camera1_Rotation[1], -cameraConf.Camera1_Rotation[2]);
+    rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.Camera1_Rotation[0], -cameraConf.Camera1_Rotation[1], -cameraConf.Camera1_Rotation[2]));
 
     XrMatrix4x4f_Multiply(&camera1Pose, &rotMatrix, &transMatrix);
 
@@ -236,6 +235,54 @@ XrMatrix4x4f CameraManagerOpenCV::GetLeftToRightCameraTransform() const
     XrMatrix4x4f_Multiply(&result, &camera1Pose, &temp);
 
     return result;
+}
+
+float CameraManagerOpenCV::GetCameraIPD() const
+{
+    if (m_frameLayout == EStereoFrameLayout::FrameLayout_Mono)
+    {
+        return 0.0f;
+    }
+    else
+    {
+        Config_Camera& cameraConf = m_configManager->GetConfig_Camera();
+
+        XrMatrix4x4f transMatrix, camera0Pose, camera1InvPose;
+
+        XrMatrix4x4f_CreateTranslation(&camera0Pose, -cameraConf.Camera0_Translation[0], -cameraConf.Camera0_Translation[1], -cameraConf.Camera0_Translation[2]);
+
+        XrMatrix4x4f_CreateTranslation(&camera1InvPose, cameraConf.Camera1_Translation[0], cameraConf.Camera1_Translation[1], cameraConf.Camera1_Translation[2]);
+
+        XrMatrix4x4f_Multiply(&transMatrix, &camera0Pose, &camera1InvPose);
+
+        XrVector3f dist, input = {0,0,0};
+
+        XrMatrix4x4f_TransformVector3f(&dist, &transMatrix, &input);
+        return XrVector3f_Length(&dist);
+    }
+}
+
+XrMatrix4x4f CameraManagerOpenCV::GetCameraViewToHMDTransform(const ERenderEye cameraEye) const
+{
+    Config_Camera& cameraConf = m_configManager->GetConfig_Camera();
+
+    XrMatrix4x4f transMatrix, rotMatrix, hmdToCamera, cameraToHMD;
+
+    if (cameraEye == RenderEye_Left)
+    {// TODO remove negation
+        XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.Camera0_Translation[0], -cameraConf.Camera0_Translation[1], -cameraConf.Camera0_Translation[2]);
+        rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.Camera0_Rotation[0], -cameraConf.Camera0_Rotation[1], -cameraConf.Camera0_Rotation[2]));
+    }
+    else
+    {
+        XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.Camera1_Translation[0], -cameraConf.Camera1_Translation[1], -cameraConf.Camera1_Translation[2]);
+        rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.Camera1_Rotation[0], -cameraConf.Camera1_Rotation[1], -cameraConf.Camera1_Rotation[2]));
+    }
+
+    XrMatrix4x4f_Multiply(&hmdToCamera, &rotMatrix, &transMatrix);
+
+    XrMatrix4x4f_Invert(&cameraToHMD, &hmdToCamera);
+    return cameraToHMD;
 }
 
 void CameraManagerOpenCV::UpdateStaticCameraParameters()
@@ -272,24 +319,18 @@ void CameraManagerOpenCV::UpdateStaticCameraParameters()
     }
 }
 
-FramePtr<CameraGPUFrame> CameraManagerOpenCV::AcquireCameraGPUFrame()
+FramePtr<CameraFrame> CameraManagerOpenCV::AcquireCameraFrame()
 {
-    if (!m_bCameraInitialized) { return FramePtr<CameraGPUFrame>(); }
+    if (!m_bCameraInitialized) { return FramePtr<CameraFrame>(); }
 
-    return m_gpuFrameQueue.AcquireRead();
+    return m_frameQueue.AcquireRead();
 }
 
-void CameraManagerOpenCV::ReleaseCameraGPUFrame(std::shared_ptr<CameraGPUFrame> frame)
+void CameraManagerOpenCV::ReleaseCameraFrame(std::shared_ptr<CameraFrame> frame)
 {
-    m_gpuFrameQueue.ReleaseRead(frame);
+    m_frameQueue.ReleaseRead(frame);
 }
 
-FramePtr<CameraCPUFrame> CameraManagerOpenCV::AcquireCameraCPUFrame()
-{
-    if (!m_bCameraInitialized) { return FramePtr<CameraCPUFrame>(); }
-
-    return m_cpuFrameQueue.AcquireRead();
-}
 
 void CameraManagerOpenCV::ServeFrames()
 {
@@ -336,8 +377,8 @@ void CameraManagerOpenCV::ServeFrames()
             continue;
         }
 
-        FramePtr<CameraCPUFrame> cpuFrame = m_cpuFrameQueue.AcquireWrite();
-        if (!cpuFrame.HasFrame())
+        FramePtr<CameraFrame> cameraFrame = m_frameQueue.AcquireWrite();
+        if (!cameraFrame.HasFrame())
         {
             g_logger->warn("Camera CPU frame underrun!");
             continue;
@@ -349,7 +390,7 @@ void CameraManagerOpenCV::ServeFrames()
         vrSystem->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, -cameraConf.FrameDelayOffset, trackedDevicePoseArray, vr::k_unMaxTrackedDeviceCount);
 
         uint64_t delayOffsetTicks = (uint64_t)(cameraConf.FrameDelayOffset * tickFreq);
-        cpuFrame->FrameExposureTimestamp = (currentTime - delayOffsetTicks);
+        cameraFrame->FrameExposureTimestamp = (currentTime - delayOffsetTicks);
 
         if (!m_videoCapture.retrieve(frameBuffer))
         {
@@ -359,25 +400,25 @@ void CameraManagerOpenCV::ServeFrames()
 
         if (!m_bRunThread) { return; }
 
-        if (cpuFrame->FrameBuffer.get() == nullptr)
+        if (cameraFrame->CPUFrameBuffer.get() == nullptr)
         {
-            cpuFrame->FrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
+            cameraFrame->CPUFrameBuffer = std::make_shared<std::vector<uint8_t>>(m_cameraFrameBufferSize);
         }
 
-        cv::Mat paddedBuffer = cv::Mat(frameBuffer.rows, frameBuffer.cols, CV_8UC4, (void*)cpuFrame->FrameBuffer->data());
+        cv::Mat paddedBuffer = cv::Mat(frameBuffer.rows, frameBuffer.cols, CV_8UC4, (void*)cameraFrame->CPUFrameBuffer->data());
 
         int from_to[] = { 0,2, 1,1, 2,0, -1,3 };
         cv::mixChannels(&frameBuffer, 1, &paddedBuffer, 1, from_to, frameBuffer.channels());
 
-        cpuFrame->bIsRaw = true;
-        cpuFrame->RawFrameFormat = FrameFormat_RGBX32;
-        cpuFrame->RawFrameDataBytes = m_cameraFrameBufferSize;
-        cpuFrame->RawFrameSize = { (uint32_t)frameBuffer.cols, (uint32_t)frameBuffer.rows };
+        cameraFrame->bCPUFrameIsRaw = true;
+        cameraFrame->RawCPUFrameFormat = FrameFormat_RGBX32;
+        cameraFrame->RawCPUFrameDataBytes = m_cameraFrameBufferSize;
+        cameraFrame->RawCPUFrameSize = { (uint32_t)frameBuffer.cols, (uint32_t)frameBuffer.rows };
 
 
         if (m_configManager->CheckFrameTextureDumpPending())
         {
-            DumpCameraFrameTexture(cpuFrame->FrameBuffer, m_cameraTextureWidth, m_cameraTextureHeight, "OpenCV");
+            DumpCameraFrameTexture(cameraFrame->CPUFrameBuffer, m_cameraTextureWidth, m_cameraTextureHeight, "OpenCV");
         }
       
         XrMatrix4x4f trackedDevicePose;
@@ -413,9 +454,9 @@ void CameraManagerOpenCV::ServeFrames()
     
 
         XrMatrix4x4f camera0ToWorld, camera1ToWorld, camera0Pose, camera1Pose, transMatrix, rotMatrix, temp;
-
+        // TODO remove negation
         XrMatrix4x4f_CreateTranslation(&transMatrix, -cameraConf.Camera0_Translation[0], -cameraConf.Camera0_Translation[1], -cameraConf.Camera0_Translation[2]);
-        XrMatrix4x4f_CreateRotation(&rotMatrix, -cameraConf.Camera0_Rotation[0], -cameraConf.Camera0_Rotation[1], -cameraConf.Camera0_Rotation[2]);
+        rotMatrix = EulerToXRMatRotation(EulerAngles(-cameraConf.Camera0_Rotation[0], -cameraConf.Camera0_Rotation[1], -cameraConf.Camera0_Rotation[2]));
 
         XrMatrix4x4f_Multiply(&temp, &rotMatrix, &transMatrix);
         XrMatrix4x4f_Invert(&camera0Pose, &temp);
@@ -424,8 +465,9 @@ void CameraManagerOpenCV::ServeFrames()
         {
             XrMatrix4x4f_Multiply(&camera0ToWorld, &trackedDevicePose, &camera0Pose);
 
-            cpuFrame->CameraViewToWorldLeft = camera0ToWorld;
-            cpuFrame->CameraViewToWorldRight = camera0ToWorld;
+            cameraFrame->CameraLeft.ViewToWorld = camera0ToWorld;
+            cameraFrame->CameraRight.ViewToWorld = camera0ToWorld;
+            cameraFrame->HeadToWorld = trackedDevicePose;
         }
         else
         {
@@ -438,61 +480,41 @@ void CameraManagerOpenCV::ServeFrames()
             XrMatrix4x4f_Multiply(&camera0ToWorld, &trackedDevicePose, &camera0Pose);
             XrMatrix4x4f_Multiply(&camera1ToWorld, &trackedDevicePose, &camera1Pose);
 
-            cpuFrame->CameraViewToWorldLeft = camera0ToWorld;
-            cpuFrame->CameraViewToWorldRight = camera1ToWorld;
+            cameraFrame->CameraLeft.ViewToWorld = camera0ToWorld;
+            cameraFrame->CameraRight.ViewToWorld = camera1ToWorld;
+            cameraFrame->HeadToWorld = trackedDevicePose;
         }
 
-        cpuFrame->bIsValid = true;
-        cpuFrame->FrameLayout = m_frameLayout;
-        cpuFrame->FrameSize = { m_cameraTextureWidth, m_cameraTextureHeight };
+        cameraFrame->bHasValidCPUFrame = true;
+        cameraFrame->bHasValidGPUFrame = false;
+        cameraFrame->FrameLayout = m_frameLayout;
+        cameraFrame->FrameSize = { m_cameraTextureWidth, m_cameraTextureHeight };
    
-        cpuFrame->FrameSequence = frameSequence;
+        cameraFrame->FrameSequence = frameSequence;
         frameSequence = (frameSequence + 1) % 16;
 
         m_cpuFrameTimer.EndPerfTimer();
 
-        cpuFrame.CommitWriteAndAcquireRead();
-        CopyCPUFrameToGPU(cpuFrame.GetSharedPointer());
+
+        m_gpuFrameTimer.StartPerfTimer();
+
+        std::shared_ptr<AsyncRenderer> asyncRenderer = m_asyncRenderer.lock();
+        if (!asyncRenderer.get())
+        {
+            cameraFrame.CommitWrite();
+            continue;
+        }
+
+        if (asyncRenderer->CopyAndDecodeCameraFrame(cameraFrame.GetSharedPointer()))
+        {
+            cameraFrame->bHasValidGPUFrame = true;
+            cameraFrame->bIsGPUColorsPreadjusted = m_configManager->CheckEnableAsyncColorAdjustment();
+            cameraFrame->bIsGPURectifiedFrame = false;
+
+            m_gpuFrameTimer.EndPerfTimer();
+        }
+
+        cameraFrame.CommitWrite();
     }
-}
-
-
-void CameraManagerOpenCV::CopyCPUFrameToGPU(std::shared_ptr<CameraCPUFrame> inFrame)
-{
-    m_gpuFrameTimer.StartPerfTimer();
-
-    std::shared_ptr<AsyncRenderer> asyncRenderer = m_asyncRenderer.lock();
-    if (!asyncRenderer.get())
-    {
-        return;
-    }
-
-    FramePtr<CameraGPUFrame> gpuFrame = m_gpuFrameQueue.AcquireWrite();
-    if (!gpuFrame.HasFrame())
-    {
-        g_logger->warn("Camera GPU frame underrun!");
-        return;
-    }
-
-    if (asyncRenderer->CopyAndDecodeCameraFrame(inFrame, &gpuFrame->FrameTextureResource))
-    {
-        gpuFrame->bIsValid = true;
-        gpuFrame->FrameLayout = m_frameLayout;
-        gpuFrame->FrameSequence = inFrame->FrameSequence;
-        gpuFrame->FrameExposureTimestamp = inFrame->FrameExposureTimestamp;
-        gpuFrame->CameraLeft.ViewToWorld = inFrame->CameraViewToWorldLeft;
-        gpuFrame->CameraRight.ViewToWorld = inFrame->CameraViewToWorldRight;
-        gpuFrame->bColorsPreadjusted = m_configManager->CheckEnableAsyncColorAdjustment();
-        gpuFrame->bisRectifiedFrame = false;
-        gpuFrame->FrameSize = inFrame->FrameSize;
-
-        gpuFrame.CommitWrite();
-    }
-    else
-    {
-        gpuFrame->bIsValid = false;
-    }
-
-    m_gpuFrameTimer.EndPerfTimer();
 }
 

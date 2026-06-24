@@ -154,14 +154,6 @@ namespace LAYER_NAMESPACE
 		PFN_xrCreateReferenceSpace m_xrCreateReferenceSpace{ nullptr };
 
 	public:
-		virtual XrResult xrLocateSpace(XrSpace space, XrSpace baseSpace, XrTime time, XrSpaceLocation* location)
-		{
-			return m_xrLocateSpace(space, baseSpace, time, location);
-		}
-	private:
-		PFN_xrLocateSpace m_xrLocateSpace{ nullptr };
-
-	public:
 		virtual XrResult xrDestroySpace(XrSpace space)
 		{
 			return m_xrDestroySpace(space);

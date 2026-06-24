@@ -1636,7 +1636,7 @@ void PassthroughRendererVulkan::UpdateDescriptorSets(VkCommandBuffer commandBuff
 
 static bool g_bVulkanStereoErrorShown = false;
 
-void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams)
+void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams, std::shared_ptr<DepthFrame> depthFrame, UVDistortionParameters& distortionParams)
 {
 
 	Config_Main& mainConf = m_configManager->GetConfig_Main();
@@ -1680,9 +1680,9 @@ void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerP
 		}
 	}
 
-	if (mainConf.DebugTexture == DebugTexture_None && frame->FrameTextureResource != nullptr)
+	if (mainConf.DebugTexture == DebugTexture_None && frame->GPUFrameSharedTexture != nullptr)
 	{
-		if (!UpdateCameraFrameResource(m_commandBuffer[m_frameIndex], m_frameIndex, frame->FrameTextureResource, frame->FrameSize))
+		if (!UpdateCameraFrameResource(m_commandBuffer[m_frameIndex], m_frameIndex, frame->GPUFrameSharedTexture, frame->FrameSize))
 		{
 			m_frameIndex = (m_frameIndex + 1) % NUM_SWAPCHAINS;
 			return;
@@ -1707,8 +1707,8 @@ void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerP
 
 	{
 		VSPassConstantBuffer vsPassBuffer = {};
-		vsPassBuffer.worldToCameraFrameProjectionLeft = renderParams.CameraLeft.WorldToProjection;
-		vsPassBuffer.worldToCameraFrameProjectionRight = renderParams.CameraRight.WorldToProjection;
+		vsPassBuffer.worldToCameraFrameProjectionUVNormLeft = renderParams.CameraLeft.WorldToProjectionUVNorm;
+		vsPassBuffer.worldToCameraFrameProjectionUVNormRight = renderParams.CameraRight.WorldToProjectionUVNorm;
 
 		memcpy(m_vsPassConstantBufferMappings[m_frameIndex], &vsPassBuffer, sizeof(VSPassConstantBuffer));
 	}
@@ -1723,7 +1723,7 @@ void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerP
 		psPassBuffer.saturation = mainConf.Saturation;
 		psPassBuffer.sharpness = mainConf.Sharpness;
 		psPassBuffer.gammaCorrection = 1.0f / mainConf.GammaCorrection;
-		psPassBuffer.bDoColorAdjustment = !frame->bColorsPreadjusted && (fabsf(mainConf.Brightness) > 0.01f || fabsf(mainConf.Contrast - 1.0f) > 0.01f || fabsf(mainConf.Saturation - 1.0f) > 0.01f || fabsf(mainConf.GammaCorrection - 1.0f) > 0.01f);
+		psPassBuffer.bDoColorAdjustment = !frame->bIsGPUColorsPreadjusted && (fabsf(mainConf.Brightness) > 0.01f || fabsf(mainConf.Contrast - 1.0f) > 0.01f || fabsf(mainConf.Saturation - 1.0f) > 0.01f || fabsf(mainConf.GammaCorrection - 1.0f) > 0.01f);
 		psPassBuffer.bDebugDepth = mainConf.DebugSource == DebugSource_OutputDepth;
 		psPassBuffer.debugOverlay = mainConf.DebugOverlay;
 		psPassBuffer.bUseFisheyeCorrection = renderParams.ProjectionMode != Projection_RoomView2D;
@@ -1771,7 +1771,7 @@ void PassthroughRendererVulkan::RenderPassthroughFrame(const XrCompositionLayerP
 }
 
 
-void PassthroughRendererVulkan::RenderPassthroughView(const ERenderEye eye, const int32_t swapchainIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams)
+void PassthroughRendererVulkan::RenderPassthroughView(const ERenderEye eye, const int32_t swapchainIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams)
 {
 	if (swapchainIndex < 0) { return; }
 
@@ -1812,8 +1812,8 @@ void PassthroughRendererVulkan::RenderPassthroughView(const ERenderEye eye, cons
 		VSViewConstantBuffer vsViewBuffer = {};
 
 		vsViewBuffer.worldToHMDProjection = (eye == RenderEye_Left) ?
-			renderParams.HMDEyeLeft.WorldToProjection :
-			renderParams.HMDEyeRight.WorldToProjection;
+			renderParams.HMDEyeLeft.WorldToProjectionNDC :
+			renderParams.HMDEyeRight.WorldToProjectionNDC;
 
 		XrMatrix4x4f_Invert(&vsViewBuffer.HMDProjectionToWorld, &vsViewBuffer.worldToHMDProjection);
 
@@ -1821,7 +1821,7 @@ void PassthroughRendererVulkan::RenderPassthroughView(const ERenderEye eye, cons
 		XrVector3f inPos{ 0,0,0 };
 		XrMatrix4x4f_TransformVector3f(&vsViewBuffer.projectionOriginWorld, &hmdViewToWorld, &inPos);
 
-		vsViewBuffer.disparityUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
+		vsViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 		vsViewBuffer.projectionDistance = renderParams.ProjectionDistance;
 		vsViewBuffer.floorHeightOffset = mainConf.FloorHeightOffset;
 		vsViewBuffer.cameraViewIndex = (eye == RenderEye_Left) ? 0 : 1;
@@ -1891,7 +1891,7 @@ void PassthroughRendererVulkan::RenderPassthroughView(const ERenderEye eye, cons
 }
 
 
-void PassthroughRendererVulkan::RenderMaskedPrepassView(const ERenderEye eye, const int32_t swapchainIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraGPUFrame> frame, FrameRenderParameters& renderParams)
+void PassthroughRendererVulkan::RenderMaskedPrepassView(const ERenderEye eye, const int32_t swapchainIndex, const XrCompositionLayerProjection* layer, std::shared_ptr<CameraFrame> frame, FrameRenderParameters& renderParams)
 {
 	if (swapchainIndex < 0) { return; }
 
@@ -1933,8 +1933,8 @@ void PassthroughRendererVulkan::RenderMaskedPrepassView(const ERenderEye eye, co
 	VSViewConstantBuffer vsViewBuffer = {};
 
 	vsViewBuffer.worldToHMDProjection = (eye == RenderEye_Left) ?
-		renderParams.HMDEyeLeft.WorldToProjection :
-		renderParams.HMDEyeRight.WorldToProjection;
+		renderParams.HMDEyeLeft.WorldToProjectionNDC :
+		renderParams.HMDEyeRight.WorldToProjectionNDC;
 
 	XrMatrix4x4f_Invert(&vsViewBuffer.HMDProjectionToWorld, &vsViewBuffer.worldToHMDProjection);
 
@@ -1942,7 +1942,7 @@ void PassthroughRendererVulkan::RenderMaskedPrepassView(const ERenderEye eye, co
 	XrVector3f inPos{ 0,0,0 };
 	XrMatrix4x4f_TransformVector3f(&vsViewBuffer.projectionOriginWorld, &hmdViewToWorld, &inPos);
 
-	vsViewBuffer.disparityUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
+	vsViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 	vsViewBuffer.projectionDistance = renderParams.ProjectionDistance;
 	vsViewBuffer.floorHeightOffset = mainConf.FloorHeightOffset;
 	vsViewBuffer.cameraViewIndex = (eye == RenderEye_Left) ? 0 : 1;

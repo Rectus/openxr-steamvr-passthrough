@@ -167,6 +167,28 @@ float3 LABtoLinearRGB_D65(in float3 lab)
 }
 
 
+float3 SRGBToLinear(in float3 sRGB)
+{
+    float3 linearRGB;
+
+    linearRGB.r = sRGB.r <= 0.04045 ? sRGB.r / 12.92 : pow((sRGB.r + 0.055) / 1.055, 2.4);
+    linearRGB.g = sRGB.g <= 0.04045 ? sRGB.g / 12.92 : pow((sRGB.g + 0.055) / 1.055, 2.4);
+    linearRGB.b = sRGB.b <= 0.04045 ? sRGB.b / 12.92 : pow((sRGB.b + 0.055) / 1.055, 2.4);
+
+    return linearRGB;
+}
+
+float3 LinearToSRGB(in float3 linearRGB)
+{
+    float3 sRGB;
+
+    sRGB.r = linearRGB.r <= 0.0031308 ? linearRGB.r * 12.92 : pow(linearRGB.r, 1 / 2.4) * 1.055 - 0.055;
+    sRGB.g = linearRGB.g <= 0.0031308 ? linearRGB.g * 12.92 : pow(linearRGB.g, 1 / 2.4) * 1.055 - 0.055;
+    sRGB.b = linearRGB.b <= 0.0031308 ? linearRGB.b * 12.92 : pow(linearRGB.b, 1 / 2.4) * 1.055 - 0.055;
+
+    return sRGB;
+}
+
 
 
 

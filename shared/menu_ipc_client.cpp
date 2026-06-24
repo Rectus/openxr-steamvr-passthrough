@@ -109,7 +109,7 @@ bool MenuIPCClient::WriteMessage(MenuIPCMessage& message, bool bAllowBlocking)
 	{
 		m_bWritePending = true;
 	}
-	else if (error == ERROR_BROKEN_PIPE)
+	else if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
 	{
 		g_logger->info("IPC disconnected from menu server");
 		ClosePipe();
@@ -263,7 +263,7 @@ void MenuIPCClient::Listen()
 			{
 				// Still waiting
 			}
-			else if (error == ERROR_BROKEN_PIPE)
+			else if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
 			{
 				g_logger->info("IPC disconnected from menu server");
 				ClosePipe();
@@ -296,13 +296,21 @@ bool MenuIPCClient::CueRead()
 		return true;
 	}
 
-	if (GetLastError() == ERROR_IO_PENDING)
+	DWORD error = GetLastError();
+
+	if (error == ERROR_IO_PENDING)
 	{
 		m_bReadPending = true;
 		return true;
 	}
+	else if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+	{
+		g_logger->info("IPC disconnected from menu server");
+		ClosePipe();
+		return false;
+	}
 
-	g_logger->error("CueRead error {}", GetLastError());
+	g_logger->error("IPC client: CueRead error {}", error);
 	m_bReadPending = false;
 	return false;
 }

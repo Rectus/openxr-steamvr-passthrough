@@ -157,13 +157,6 @@ public:
 			{
 				m_readEntries[i]->NumReaders--;
 
-				// Return to idle queue if no one else is reading
-				if (m_readEntries.size() > 1 && m_readEntries[i]->NumReaders <= 0)
-				{
-					m_idleEntries.push_back(m_readEntries[i]);
-					m_readEntries.erase(m_readEntries.begin() + i);
-				}
-
 				return;
 			}
 		}	
@@ -172,6 +165,8 @@ public:
 	FramePtr<T> AcquireWrite()
 	{
 		std::lock_guard<std::mutex> accessLock(m_accessMutex);
+
+		ClearStaleEntries();
 
 		if (m_idleEntries.size() > 0)
 		{
@@ -186,36 +181,20 @@ public:
 	void CommitWrite(std::shared_ptr<QueueEntry<T>> frameEntry)
 	{
 		std::lock_guard<std::mutex> accessLock(m_accessMutex);
-
-		// Remove any stale frames not being read
-		for (int i = (int)m_readEntries.size() - 1; i >= 0; i--)
-		{
-			if (m_readEntries[i]->NumReaders <= 0)
-			{
-				m_idleEntries.push_back(m_readEntries[i]);
-				m_readEntries.erase(m_readEntries.begin() + i);
-			}
-		}
 		
 		m_readEntries.push_back(frameEntry);
+
+		ClearStaleEntries();
 	}
 
 	bool CommitWriteAndAcquireRead(std::shared_ptr<QueueEntry<T>> frameEntry)
 	{
 		std::lock_guard<std::mutex> accessLock(m_accessMutex);
 
-		// Remove any stale frames not being read
-		for (int i = (int)m_readEntries.size() - 1; i >= 0; i--)
-		{
-			if (m_readEntries[i]->NumReaders <= 0)
-			{
-				m_idleEntries.push_back(m_readEntries[i]);
-				m_readEntries.erase(m_readEntries.begin() + i);
-			}
-		}
-
 		m_readEntries.push_back(frameEntry);
 		frameEntry->NumReaders++;
+
+		ClearStaleEntries();
 
 		return true;
 	}
@@ -228,6 +207,20 @@ public:
 	}
 
 private:
+
+	void ClearStaleEntries()
+	{
+		// Remove any stale frames not being read, leaving only the last added one
+		for (int i = (int)m_readEntries.size() - 2; i >= 0; i--)
+		{
+			if (m_readEntries[i]->NumReaders <= 0)
+			{
+				m_idleEntries.push_back(m_readEntries[i]);
+				m_readEntries.erase(m_readEntries.begin() + i);
+			}
+		}
+	}
+
 	std::vector<std::shared_ptr<QueueEntry<T>>> m_idleEntries;
 	std::vector<std::shared_ptr<QueueEntry<T>>> m_readEntries;
 	std::mutex m_accessMutex;

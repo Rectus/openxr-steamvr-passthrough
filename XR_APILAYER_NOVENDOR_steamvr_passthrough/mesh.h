@@ -46,6 +46,6 @@ struct Mesh
 
 
 void MeshCreateCylinder(Mesh<VertexFormatBasic>& mesh, int numBoundaryVertices);
-void MeshCreateGrid(Mesh<VertexFormatBasic>& mesh, int width, int height);
+void MeshCreateGrid(Mesh<VertexFormatBasic>& mesh, int width, int height, float pixelOffset = 0.5f);
 void MeshCreateHexGrid(Mesh<VertexFormatBasic>& mesh, int width, int height);
 void MeshCreateRenderModel(Mesh<VertexFormatBasic>& mesh, vr::RenderModel_t* renderModel);

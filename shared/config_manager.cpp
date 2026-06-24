@@ -137,18 +137,15 @@ void ConfigManager::SetupStereoPresets()
 	m_stereoPresets[1].StereoFrameSkip = 0;
 	m_stereoPresets[1].StereoDownscaleFactor = 5;
 	m_stereoPresets[1].StereoUseDisparityTemporalFiltering = false;
-	m_stereoPresets[1].StereoDisparityTemporalFilteringStrength = 0.9f;
-	m_stereoPresets[1].StereoDisparityTemporalFilteringDistance = 0.5f;
+	m_stereoPresets[1].StereoDisparityTemporalFilteringStrength = 0.99f;
+	m_stereoPresets[1].StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
 
 	m_stereoPresets[1].StereoDisparityBothEyes = false;
 	m_stereoPresets[1].StereoDisparityFilterWidth = 0;
-	m_stereoPresets[1].StereoDepthMapScale = 1;
 	m_stereoPresets[1].StereoCutoutEnabled = false;
 	m_stereoPresets[1].StereoCutoutFactor = 3.0f;
 	m_stereoPresets[1].StereoCutoutOffset = 1.0f;
 	m_stereoPresets[1].StereoCutoutFilterWidth = 1.5f;
-	m_stereoPresets[1].StereoCutoutCombineFactor = 0.0f;
-	m_stereoPresets[1].StereoCutoutSecondaryCameraWeight = 0.5f;
 
 	m_stereoPresets[1].StereoBlockSize = 7;
 	m_stereoPresets[1].StereoMinDisparity = 0;
@@ -185,18 +182,15 @@ void ConfigManager::SetupStereoPresets()
 	m_stereoPresets[2].StereoFrameSkip = 0;
 	m_stereoPresets[2].StereoDownscaleFactor = 4;
 	m_stereoPresets[2].StereoUseDisparityTemporalFiltering = false;
-	m_stereoPresets[2].StereoDisparityTemporalFilteringStrength = 0.92f;
-	m_stereoPresets[2].StereoDisparityTemporalFilteringDistance = 2.0f;
+	m_stereoPresets[2].StereoDisparityTemporalFilteringStrength = 0.99f;
+	m_stereoPresets[2].StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
 
 	m_stereoPresets[2].StereoDisparityBothEyes = false;
 	m_stereoPresets[2].StereoDisparityFilterWidth = 1;
-	m_stereoPresets[2].StereoDepthMapScale = 1;
 	m_stereoPresets[2].StereoCutoutEnabled = false;
 	m_stereoPresets[2].StereoCutoutFactor = 3.0f;
 	m_stereoPresets[2].StereoCutoutOffset = 1.0f;
 	m_stereoPresets[2].StereoCutoutFilterWidth = 1.5f;
-	m_stereoPresets[2].StereoCutoutCombineFactor = 1.0f;
-	m_stereoPresets[2].StereoCutoutSecondaryCameraWeight = 0.5f;
 
 	m_stereoPresets[2].StereoBlockSize = 5;
 	m_stereoPresets[2].StereoMinDisparity = 0;
@@ -233,18 +227,15 @@ void ConfigManager::SetupStereoPresets()
 	m_stereoPresets[3].StereoFrameSkip = 0;
 	m_stereoPresets[3].StereoDownscaleFactor = 3;
 	m_stereoPresets[3].StereoUseDisparityTemporalFiltering = true;
-	m_stereoPresets[3].StereoDisparityTemporalFilteringStrength = 0.92f;
-	m_stereoPresets[3].StereoDisparityTemporalFilteringDistance = 2.0f;
+	m_stereoPresets[3].StereoDisparityTemporalFilteringStrength = 0.99f;
+	m_stereoPresets[3].StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
 
 	m_stereoPresets[3].StereoDisparityBothEyes = true;
 	m_stereoPresets[3].StereoDisparityFilterWidth = 2;
-	m_stereoPresets[3].StereoDepthMapScale = 1;
 	m_stereoPresets[3].StereoCutoutEnabled = false;
 	m_stereoPresets[3].StereoCutoutFactor = 3.0f;
 	m_stereoPresets[3].StereoCutoutOffset = 1.0f;
 	m_stereoPresets[3].StereoCutoutFilterWidth = 1.5f;
-	m_stereoPresets[3].StereoCutoutCombineFactor = 0.0f;
-	m_stereoPresets[3].StereoCutoutSecondaryCameraWeight = 0.5f;
 
 	m_stereoPresets[3].StereoBlockSize = 3;
 	m_stereoPresets[3].StereoMinDisparity = 0;
@@ -281,18 +272,15 @@ void ConfigManager::SetupStereoPresets()
 	m_stereoPresets[4].StereoFrameSkip = 0;
 	m_stereoPresets[4].StereoDownscaleFactor = 3;
 	m_stereoPresets[4].StereoUseDisparityTemporalFiltering = true;
-	m_stereoPresets[4].StereoDisparityTemporalFilteringStrength = 0.92f;
-	m_stereoPresets[4].StereoDisparityTemporalFilteringDistance = 2.0f;
+	m_stereoPresets[4].StereoDisparityTemporalFilteringStrength = 0.99f;
+	m_stereoPresets[4].StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
 
 	m_stereoPresets[4].StereoDisparityBothEyes = true;
 	m_stereoPresets[4].StereoDisparityFilterWidth = 1;
-	m_stereoPresets[4].StereoDepthMapScale = 1;
 	m_stereoPresets[4].StereoCutoutEnabled = true;
 	m_stereoPresets[4].StereoCutoutFactor = 3.0f;
 	m_stereoPresets[4].StereoCutoutOffset = 1.0f;
 	m_stereoPresets[4].StereoCutoutFilterWidth = 1.5f;
-	m_stereoPresets[4].StereoCutoutCombineFactor = 1.0f;
-	m_stereoPresets[4].StereoCutoutSecondaryCameraWeight = 0.5f;
 
 	m_stereoPresets[4].StereoBlockSize = 5;
 	m_stereoPresets[4].StereoMinDisparity = 0;
@@ -329,18 +317,15 @@ void ConfigManager::SetupStereoPresets()
 	m_stereoPresets[5].StereoFrameSkip = 0;
 	m_stereoPresets[5].StereoDownscaleFactor = 2;
 	m_stereoPresets[5].StereoUseDisparityTemporalFiltering = true;
-	m_stereoPresets[5].StereoDisparityTemporalFilteringStrength = 0.92f;
-	m_stereoPresets[5].StereoDisparityTemporalFilteringDistance = 2.0f;
+	m_stereoPresets[5].StereoDisparityTemporalFilteringStrength = 0.99f;
+	m_stereoPresets[5].StereoDisparityTemporalFilteringMaxBlendDistance = 0.01f;
 
 	m_stereoPresets[5].StereoDisparityBothEyes = true;
 	m_stereoPresets[5].StereoDisparityFilterWidth = 4;
-	m_stereoPresets[5].StereoDepthMapScale = 2;
 	m_stereoPresets[5].StereoCutoutEnabled = true;
 	m_stereoPresets[5].StereoCutoutFactor = 3.0f;
 	m_stereoPresets[5].StereoCutoutOffset = 1.0f;
 	m_stereoPresets[5].StereoCutoutFilterWidth = 1.5f;
-	m_stereoPresets[5].StereoCutoutCombineFactor = 1.0f;
-	m_stereoPresets[5].StereoCutoutSecondaryCameraWeight = 0.5f;
 
 	m_stereoPresets[5].StereoBlockSize = 3;
 	m_stereoPresets[5].StereoMinDisparity = 0;

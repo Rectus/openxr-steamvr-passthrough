@@ -116,6 +116,12 @@
     <ClInclude Include="frame_queue.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="hmd_render_params.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="async_optical_flow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp">
@@ -190,6 +196,9 @@
     <ClCompile Include="..\shared\perfutil.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
+    <ClCompile Include="async_optical_flow.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="framework\dispatch_generator.py">
@@ -210,16 +219,34 @@
     <None Include="shaders\vs_outputs.hlsl">
       <Filter>Shaders</Filter>
     </None>
-    <None Include="shaders\fullscreen_util.hlsl">
-      <Filter>Shaders</Filter>
-    </None>
     <None Include="shaders\vulkan_texture_decode.comp.glsl">
       <Filter>Shaders</Filter>
     </None>
-    <None Include="shaders\vulkan_joint_bilateral.comp.glsl">
+    <None Include="shaders\vulkan_disparity_joint_bilateral.comp.glsl">
       <Filter>Shaders</Filter>
     </None>
-    <None Include="shaders\vulkan_fill_holes.comp.glsl">
+    <None Include="shaders\vulkan_disparity_fill_holes.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_disparity_to_depth_reprojection.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_depth_map_fill.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_depth_history_reprojection.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_frame_rectify.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_motion_vectors_to_disparity.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_disparity_guided_edge_enhance.comp.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="shaders\vulkan_depth_bilateral.comp.glsl">
       <Filter>Shaders</Filter>
     </None>
   </ItemGroup>
@@ -254,24 +281,6 @@
     <FxCompile Include="shaders\depth_write_ps.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="shaders\depth_write_temporal_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_composite_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_composite_temporal_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="shaders\fullscreen_passthrough_temporal_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="shaders\alpha_prepass_masked_fullscreen_ps.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
     <FxCompile Include="shaders\debug_depth_to_color_ps.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
@@ -279,6 +288,12 @@
       <Filter>Shaders</Filter>
     </FxCompile>
     <FxCompile Include="shaders\alpha_test_ps.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="shaders\passthrough_stereo_composite_ps.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="shaders\passthrough_stereo_composite_temporal_ps.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
   </ItemGroup>

@@ -3,7 +3,7 @@
 #include "mesh.h"
 
 
-#define BORDER_SIZE 3
+#define BORDER_SIZE 2
 
 
 #define clamp(val, min, max) ((val < min ? min : (val > max ? max : val)))
@@ -46,7 +46,7 @@ void MeshCreateCylinder(Mesh<VertexFormatBasic>& mesh, int numBoundaryVertices)
 
 
 // Grid with vertices at the center of pixels, with extra clamped vertices at the edges.
-void MeshCreateGrid(Mesh<VertexFormatBasic>& mesh, int width, int height)
+void MeshCreateGrid(Mesh<VertexFormatBasic>& mesh, int width, int height, float pixelOffset)
 {
 	int numVertsX = width + 2;
 	int numVertsY = height + 2;
@@ -65,8 +65,8 @@ void MeshCreateGrid(Mesh<VertexFormatBasic>& mesh, int width, int height)
 	{
 		for (int x = 0; x < numVertsX; x++)
 		{
-			float xPos = clamp((x - 0.5f) * stepX, 0.0f, 1.0f);
-			float yPos = clamp((y - 0.5f) * stepY, 0.0f, 1.0f);
+			float xPos = clamp((x - pixelOffset) * stepX, 0.0f, 1.0f);
+			float yPos = clamp((y - pixelOffset) * stepY, 0.0f, 1.0f);
 
 			// Mark border vertices
 			float zPos = 0.0f;

@@ -5,11 +5,8 @@
 #include "util.hlsl"
 
 
-float4 main(VS_OUTPUT input) : SV_Target
+int4 main(VS_OUTPUT input) : SV_Target
 {
-	float outProjectionConfidence = input.projectionConfidence.x;
-	float outBlendValidity = input.cameraBlendConfidence.x;	
-	
-	// Written channels are selected with the pipeline.
-	return float4(outProjectionConfidence, outProjectionConfidence, outBlendValidity, outBlendValidity);
+	int confidence = Remap(input.projectionConfidence, 0.0, 1.0, -15.0, 127.0);
+	return int4(confidence, input.cameraSelect,  input.cameraSampleOffset,  0);
 }
