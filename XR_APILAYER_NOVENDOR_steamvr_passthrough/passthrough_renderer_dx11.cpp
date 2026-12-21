@@ -1383,11 +1383,6 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	// Render left eye
 	if (renderParams.LeftFrameIndex >= 0)
 	{
-		/*if (renderParams.ProjectionMode == Projection_StereoReconstruction)
-		{
-			RenderDepthPrepassView(RenderEye_Left, layer, frame, depthFrame, numIndices, renderParams);
-		}*/
-
 		if (renderParams.BlendMode == Masked)
 		{
 			RenderMaskedPrepassView(RenderEye_Left, layer, frame, depthFrame, numIndices, renderParams);
@@ -1421,11 +1416,6 @@ void PassthroughRendererDX11::RenderPassthroughFrame(const XrCompositionLayerPro
 	// Render right eye
 	if (renderParams.RightFrameIndex >= 0)
 	{
-		/*if (renderParams.ProjectionMode == Projection_StereoReconstruction)
-		{
-			RenderDepthPrepassView(RenderEye_Right, layer, frame, depthFrame, numIndices, renderParams);
-		}*/
-
 		if (renderParams.BlendMode == Masked)
 		{
 			RenderMaskedPrepassView(RenderEye_Right, layer, frame, depthFrame, numIndices, renderParams);
@@ -1557,7 +1547,7 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 	psViewBuffer.depthUVBounds = GetFrameUVBounds(eye, FrameLayout_StereoHorizontal);
 	psViewBuffer.rtArrayIndex = layer->views[viewIndex].subImage.imageArrayIndex;
 	psViewBuffer.cameraViewIndex = viewIndex;
-	psViewBuffer.bDoCutout = mainConf.CompositeStereoCameras && renderParams.ProjectionMode != Projection_StereoReconstruction;
+	psViewBuffer.bDoCutout = mainConf.CompositeStereoCameras && renderParams.ProjectionMode == Projection_StereoReconstruction;
 	psViewBuffer.bPremultiplyAlpha = (renderParams.BlendMode == AlphaBlendPremultiplied) && !bCompositeDepth;
 	psViewBuffer.bUseFullscreenQuad = renderParams.ProjectionMode == Projection_StereoReconstruction;
 
@@ -1566,7 +1556,7 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 	ID3D11Buffer* psBuffers[3] = { frameData.psPassConstantBuffer.Get(), viewData.psViewConstantBuffer.Get(), frameData.psMaskedConstantBuffer.Get() };
 	m_renderContext->PSSetConstantBuffers(0, 3, psBuffers);
 
-	/*const UINT strides[] = { sizeof(float) * 3 };
+	const UINT strides[] = { sizeof(float) * 3 };
 	const UINT offsets[] = { 0 };
 
 	if (renderParams.ProjectionMode == Projection_StereoReconstruction)
@@ -1580,7 +1570,7 @@ void PassthroughRendererDX11::RenderSetupView(const ERenderEye eye, const XrComp
 		m_renderContext->IASetVertexBuffers(0, 1, m_cylinderMeshVertexBuffer.GetAddressOf(), strides, offsets);
 		m_renderContext->IASetIndexBuffer(m_cylinderMeshIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
 		m_renderContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);	
-	}*/
+	}
 }
 
 
@@ -1799,9 +1789,6 @@ void PassthroughRendererDX11::RenderMaskedPrepassView(const ERenderEye eye, cons
 	m_renderContext->RSSetState(m_rasterizerState.Get());
 
 	ID3D11ShaderResourceView* views[3] = { cameraFrameSRV, nullptr, tempTarget.SRV.Get() };
-
-	psViewBuffer.bDoCutout = false;
-	m_renderContext->UpdateSubresource(viewData.psViewConstantBuffer.Get(), 0, nullptr, &psViewBuffer, 0, 0);
 
 	m_renderContext->OMSetRenderTargets(1, &rendertarget, depthStencil);
 

@@ -4,12 +4,7 @@
 
 
 float4 main(VS_OUTPUT input) : SV_TARGET
-{
-    if(!g_bIsAppAlphaInverted)
-    {
-        clip(input.projectionConfidence.x);
-    }
-    
+{  
     if (g_bUseDepthCutoffRange && !g_bUseFullscreenQuad)
     {
         float depth = g_bHasReversedDepth ? (1.0 - input.screenPos.z) : input.screenPos.z;

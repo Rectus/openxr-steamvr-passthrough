@@ -688,7 +688,7 @@ void CameraManagerOpenVR::ServeFrames()
             UpdateRoomViewProjectionMatrix();
 
             XrMatrix4x4f ndcToUVNorm;
-            XrMatrix4x4f_CreateScale(&ndcToUVNorm, 0.5f, 0.5f, 1.0f);
+            XrMatrix4x4f_CreateScale(&ndcToUVNorm, 0.5f, -0.5f, 1.0f);
             ndcToUVNorm.m[12] = 0.5f;
             ndcToUVNorm.m[13] = 0.5f;
 

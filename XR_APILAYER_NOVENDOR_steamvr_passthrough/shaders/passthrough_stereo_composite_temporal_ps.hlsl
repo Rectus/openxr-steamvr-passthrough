@@ -15,14 +15,6 @@ RWTexture2D<half4> g_cameraHistory : register(u1);
 
 float4 main(VS_OUTPUT input) : SV_TARGET
 {
-    float alpha = 1.0;
-	
-    //if (g_doCutout)
-    //{
-    //    clip(input.cameraBlendConfidence.x >= 0.5 ? -1 : 1);
-    //    alpha = 1 - saturate(input.projectionConfidence.x * 2);
-    //}
-    
     if (g_bUseDepthCutoffRange)
     {
         float depth = g_bHasReversedDepth ? (1.0 - input.screenPos.z) : input.screenPos.z;
@@ -32,7 +24,7 @@ float4 main(VS_OUTPUT input) : SV_TARGET
 
 
 	float2 outUvs = (input.cameraReprojectedUVs.xy / input.cameraReprojectedUVs.w);
-    float2 crossUvs = (input.cameraReprojectedUVs.xy / input.cameraReprojectedUVs.w);
+    float2 crossUvs = (input.crossCameraReprojectedUVs.xy / input.crossCameraReprojectedUVs.w);
 
     if (g_bClampCameraFrame)
     {
@@ -273,7 +265,7 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         rgbColor.rg += input.motionVectors * 8.0;
     }
     
-    rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity * alpha : rgbColor;
+    rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity : rgbColor;
 	
-    return float4(rgbColor, g_opacity * alpha);
+    return float4(rgbColor, g_opacity);
 }

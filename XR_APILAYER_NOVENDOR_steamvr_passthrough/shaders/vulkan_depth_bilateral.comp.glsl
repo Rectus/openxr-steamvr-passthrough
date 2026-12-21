@@ -194,10 +194,10 @@ void main()
     packedDepth |= min(uint(round(confidenceSum / totalWeight)), 0xfu);
     packedDepth |= clamp(uint(abs(offsetSum / totalWeight)), 0u, 0x7fu) << 8;
     packedDepth |= offsetSum < 0.0 ? PACKED_OFFSET_X_SIGN : 0;
-    packedDepth |= (backgroundSum / totalWeight) > 0.5 ? PACKED_DISCONTINUITY_BACKGROUND : 0;
+    packedDepth |= (backgroundSum / totalWeight) > 0.2 ? PACKED_DISCONTINUITY_BACKGROUND : 0;
     packedDepth |= (foregroundSum / totalWeight) > 0.5 ? PACKED_DISCONTINUITY_FOREGROUND : 0;
-    packedDepth |= (occlusionSum / totalWeight) > 0.5 ? PACKED_OCCLUSION : 0;
-    packedDepth |= (crossOcclusionSum / totalWeight) > 0.5 ? PACKED_CROSS_OCCLUSION : 0;
+    packedDepth |= (occlusionSum / totalWeight) > 0.2 ? PACKED_OCCLUSION : 0;
+    packedDepth |= (crossOcclusionSum / totalWeight) > 0.2 ? PACKED_CROSS_OCCLUSION : 0;
 
     imageStore(g_outputDepth, inPos, uvec4(packedDepth, 0, 0, 0));
 }

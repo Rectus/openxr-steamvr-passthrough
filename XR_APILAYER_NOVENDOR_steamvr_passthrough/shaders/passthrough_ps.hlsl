@@ -21,14 +21,6 @@ Texture2D<float2> g_fisheyeCorrectionTexture : register(t1);
 
 float4 main(VS_OUTPUT input) : SV_TARGET
 {
-    float alpha = 1.0;
-	
-    //if (g_doCutout)
-    //{
-    //    clip(input.cameraOcclusion.x);
-    //    alpha = saturate(input.cameraOcclusion.x);
-    //}
-    
     if (g_bUseDepthCutoffRange)
     {
         float depth = g_bHasReversedDepth ? (1.0 - input.screenPos.z) : input.screenPos.z;
@@ -51,13 +43,10 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
         outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
         
-        float2 correction = g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
-        outUvs += correction;
+        outUvs +=  g_fisheyeCorrectionTexture.Sample(g_samplerState, outUvs);
     }
     else
     {
-        outUvs.y = 1 - outUvs.y;
-        
         // Remap and clamp to frame UV bounds.
         outUvs = outUvs * (g_uvBounds.zw - g_uvBounds.xy) + g_uvBounds.xy;
         outUvs = clamp(outUvs, g_uvBounds.xy, g_uvBounds.zw);
@@ -127,7 +116,7 @@ float4 main(VS_OUTPUT input) : SV_TARGET
         rgbColor.rg += input.motionVectors * 8.0;
     }
     
-    rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity * alpha : rgbColor;
+    rgbColor = g_bPremultiplyAlpha ? rgbColor * g_opacity : rgbColor;
 	
-    return float4(rgbColor, g_opacity * alpha);
+    return float4(rgbColor, g_opacity);
 }
